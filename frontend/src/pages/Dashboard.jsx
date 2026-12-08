@@ -453,6 +453,91 @@ if (monthlyIncome === 0 && monthlyExpenses === 0) {
 
     const topThreeCategories = spending.slice(0, 3);
 
+// TEK FINANCIAL HEALTH SCORE
+
+const savingsScore =
+  savingsRate === null
+    ? 0
+    : savingsRate >= 40
+    ? 40
+    : savingsRate >= 30
+    ? 35
+    : savingsRate >= 20
+    ? 30
+    : savingsRate >= 10
+    ? 20
+    : savingsRate > 0
+    ? 10
+    : 0;
+
+const cashFlowScore =
+  monthlyIncome <= 0
+    ? 0
+    : netCashFlow >= 0
+    ? 25
+    : 0;
+
+const scoredBudgets = budgetAlerts.filter(
+  (budget) => budget.limit > 0
+);
+
+
+const budgetScore =
+  scoredBudgets.length === 0
+    ? 0
+    : Math.round(
+        scoredBudgets.reduce((total, budget) => {
+          const percentage = budget.percentage;
+
+          let score;
+
+          if (percentage <= 80) {
+            score = 25;
+          } else if (percentage <= 100) {
+            score = 25 - ((percentage - 80) / 20) * 10;
+          } else if (percentage <= 120) {
+            score = 15 - ((percentage - 100) / 20) * 15;
+          } else {
+            score = 0;
+          }
+
+          return total + score;
+        }, 0) / scoredBudgets.length
+      );
+
+
+const spendingDisciplineScore =
+  monthlyIncome <= 0
+    ? 0
+    : monthlyExpenses / monthlyIncome <= 0.5
+    ? 10
+    : monthlyExpenses / monthlyIncome <= 0.7
+    ? 8
+    : monthlyExpenses / monthlyIncome <= 0.9
+    ? 5
+    : 0;
+
+const hasFinancialData =
+  monthlyIncome > 0 && monthlyTransactions.length > 0;
+
+const financialHealthScore = hasFinancialData
+  ? savingsScore +
+    cashFlowScore +
+    budgetScore +
+    spendingDisciplineScore
+  : null;
+
+const financialHealthStatus =
+  financialHealthScore === null
+    ? "Insufficient Data"
+    : financialHealthScore >= 80
+    ? "Excellent"
+    : financialHealthScore >= 60
+    ? "Good"
+    : financialHealthScore >= 40
+    ? "Fair"
+    : "Needs Attention";
+
     // RECENT TRANSACTIONS
     const recentTransactions = [...safeTransactions]
       .sort((a, b) => {
@@ -479,6 +564,12 @@ if (monthlyIncome === 0 && monthlyExpenses === 0) {
       netCashFlow,
       savingsRate,
       financialInsight,
+      financialHealthScore,
+      financialHealthStatus,
+      savingsScore,
+      cashFlowScore,
+      budgetScore,
+      spendingDisciplineScore,
     };
   }, [safeTransactions]);
 
@@ -1020,16 +1111,121 @@ if (monthlyIncome === 0 && monthlyExpenses === 0) {
         TEK FINANCIAL INTELLIGENCE
       </span>
 
-      <h3>Financial Health Analysis</h3>
+      
 
       <p>
         Automated analysis of your financial activity and spending patterns
       </p>
     </div>
+    
+<div
+  style={{
+    marginTop: "22px",
+    marginBottom: "22px",
+    padding: "22px",
+    borderRadius: "14px",
+    border: "1px solid rgba(101, 232, 181, 0.3)",
+    background: "linear-gradient(135deg, rgba(101, 232, 181, 0.09), rgba(30, 80, 100, 0.12))",
+  }}
+>
+  <div
+    style={{
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: "16px",
+      flexWrap: "wrap",
+    }}
+  >
+    <div>
+      <span className="tek-section-label">
+        TEK FINANCIAL HEALTH INDEX
+      </span>
+
+      <h2
+        style={{
+          fontSize: "38px",
+          margin: "8px 0",
+          color: "#65E8B5",
+        }}
+      >
+        {dashboardData.financialHealthScore === null
+          ? "--"
+          : dashboardData.financialHealthScore}
+        <span style={{ fontSize: "16px", color: "#AAB6C5" }}>
+          /100
+        </span>
+      </h2>
+
+      <strong>
+        {dashboardData.financialHealthStatus}
+      </strong>
+    </div>
+
+    <ShieldCheck size={46} color="#65E8B5" />
+  </div>
+
+  <div
+    style={{
+      height: "10px",
+      marginTop: "18px",
+      overflow: "hidden",
+      borderRadius: "20px",
+      background: "rgba(255,255,255,0.1)",
+    }}
+  >
+    <div
+      style={{
+        height: "100%",
+        width: `${dashboardData.financialHealthScore ?? 0}%`,
+        borderRadius: "20px",
+        background: "linear-gradient(90deg, #36B98A, #65E8B5)",
+        transition: "width 0.5s ease",
+      }}
+    />
+  </div>
+
+  <p style={{ fontSize: "12px", marginTop: "12px" }}>
+    Your financial performance is evaluated across four key indicators.
+  </p>
+
+  <div
+    style={{
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+      gap: "12px",
+      marginTop: "18px",
+    }}
+  >
+    {[
+      ["Savings", dashboardData.savingsScore, 40],
+      ["Cash Flow", dashboardData.cashFlowScore, 25],
+      ["Budget Control", dashboardData.budgetScore, 25],
+      ["Spending Discipline", dashboardData.spendingDisciplineScore, 10],
+    ].map(([label, score, maximum]) => (
+      <div
+        key={label}
+        style={{
+          padding: "12px",
+          borderRadius: "9px",
+          background: "rgba(0,0,0,0.16)",
+        }}
+      >
+        <span className="tek-section-label">{label}</span>
+        <h3 style={{ margin: "8px 0 0", color: "#65E8B5" }}>
+          {score}
+          <span style={{ fontSize: "12px", color: "#AAB6C5" }}>
+            /{maximum}
+          </span>
+        </h3>
+      </div>
+    ))}
+  </div>
+</div>
 
     <Sparkles size={22} color="#65E8B5" />
   </div>
-
+<h3>Financial Health Analysis</h3>
   {/* FINANCIAL HEALTH METRICS */}
   <div
     style={{
