@@ -421,7 +421,28 @@ function Dashboard() {
         color: categoryColors[index % categoryColors.length],
       }))
       .sort((a, b) => b.value - a.value);
+    // TEK FINANCIAL HEALTH INTELLIGENCE
+const netCashFlow = monthlyIncome - monthlyExpenses;
 
+const savingsRate = monthlyIncome > 0
+  ? (netCashFlow / monthlyIncome) * 100
+  : null;
+
+let financialInsight = "";
+
+if (monthlyIncome === 0 && monthlyExpenses === 0) {
+  financialInsight = "Add transactions to activate financial health analysis.";
+} else if (monthlyIncome === 0) {
+  financialInsight = "You have expenses but no recorded income this month. Review your cash flow.";
+} else if (netCashFlow < 0) {
+  financialInsight = "Your expenses exceed your income. Consider reducing non-essential spending.";
+} else if (savingsRate < 20) {
+  financialInsight = "Your savings rate is below 20%. Look for opportunities to reduce spending.";
+} else if (savingsRate < 40) {
+  financialInsight = "Good progress! You're saving a healthy portion of your monthly income.";
+} else {
+  financialInsight = "Excellent financial discipline! You're maintaining a strong savings rate.";
+}
     // SPENDING INTELLIGENCE
     const topSpendingCategory = spending[0] || null;
 
@@ -455,6 +476,9 @@ function Dashboard() {
       topCategoryPercentage,
       topThreeCategories,
       recentTransactions,
+      netCashFlow,
+      savingsRate,
+      financialInsight,
     };
   }, [safeTransactions]);
 
@@ -987,86 +1011,164 @@ function Dashboard() {
           </article>
         </section>
 
-        {/* SPENDING INTELLIGENCE */}
-        <section className="premium-panel tek-panel scroll-reveal">
-          <div className="premium-panel-heading">
-            <div>
-              <span className="tek-section-label">
-                TEK FINANCIAL INTELLIGENCE
+        
+{/* SPENDING INTELLIGENCE */}
+<section className="premium-panel tek-panel scroll-reveal">
+  <div className="premium-panel-heading">
+    <div>
+      <span className="tek-section-label">
+        TEK FINANCIAL INTELLIGENCE
+      </span>
+
+      <h3>Financial Health Analysis</h3>
+
+      <p>
+        Automated analysis of your financial activity and spending patterns
+      </p>
+    </div>
+
+    <Sparkles size={22} color="#65E8B5" />
+  </div>
+
+  {/* FINANCIAL HEALTH METRICS */}
+  <div
+    style={{
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+      gap: "14px",
+      marginBottom: "22px",
+    }}
+  >
+    <div
+      style={{
+        padding: "18px",
+        borderRadius: "12px",
+        background: "rgba(101, 232, 181, 0.06)",
+        border: "1px solid rgba(101, 232, 181, 0.2)",
+      }}
+    >
+      <span className="tek-section-label">NET CASH FLOW</span>
+
+      <h2
+        style={{
+          color: dashboardData.netCashFlow >= 0 ? "#65E8B5" : "#FF7777",
+          margin: "12px 0 0",
+        }}
+      >
+        {formatCurrency(dashboardData.netCashFlow)}
+      </h2>
+    </div>
+
+    <div
+      style={{
+        padding: "18px",
+        borderRadius: "12px",
+        background: "rgba(101, 232, 181, 0.06)",
+        border: "1px solid rgba(101, 232, 181, 0.2)",
+      }}
+    >
+      <span className="tek-section-label">SAVINGS RATE</span>
+
+      <h2
+        style={{
+          color:
+            dashboardData.savingsRate === null
+              ? "#AAB6C5"
+              : dashboardData.savingsRate >= 20
+              ? "#65E8B5"
+              : "#FFB86B",
+          margin: "12px 0 0",
+        }}
+      >
+        {dashboardData.savingsRate === null
+          ? "N/A"
+          : `${dashboardData.savingsRate.toFixed(1)}%`}
+      </h2>
+    </div>
+  </div>
+
+  {/* TEK RECOMMENDATION */}
+  <div
+    style={{
+      padding: "20px",
+      marginBottom: "22px",
+      border: "1px solid rgba(101, 232, 181, 0.25)",
+      borderRadius: "12px",
+      background: "rgba(101, 232, 181, 0.06)",
+    }}
+  >
+    <span className="tek-section-label">
+      <Sparkles size={13} style={{ display: "inline", marginRight: "6px" }} />
+      TEK FINANCIAL RECOMMENDATION
+    </span>
+
+    <p style={{ marginBottom: 0, lineHeight: 1.7 }}>
+      {dashboardData.financialInsight}
+    </p>
+  </div>
+
+  {/* SPENDING INTELLIGENCE */}
+  {dashboardData.topSpendingCategory ? (
+    <>
+      <div
+        style={{
+          padding: "20px",
+          marginBottom: "22px",
+          border: "1px solid rgba(101, 232, 181, 0.25)",
+          borderRadius: "12px",
+          background: "rgba(101, 232, 181, 0.06)",
+        }}
+      >
+        <span className="tek-section-label">
+          HIGHEST SPENDING CATEGORY
+        </span>
+
+        <h2 style={{ margin: "12px 0 5px" }}>
+          {dashboardData.topSpendingCategory.name}
+        </h2>
+
+        <h3 style={{ color: "#65E8B5", margin: 0 }}>
+          {formatCurrency(dashboardData.topSpendingCategory.value)}
+        </h3>
+
+        <p>
+          {dashboardData.topCategoryPercentage.toFixed(1)}% of your
+          monthly expenses
+        </p>
+      </div>
+
+      <span className="tek-section-label">
+        TOP SPENDING CATEGORIES
+      </span>
+
+      <div className="spending-legend">
+        {dashboardData.topThreeCategories.map((item) => {
+          const percentage =
+            dashboardData.monthlyExpenses > 0
+              ? (item.value / dashboardData.monthlyExpenses) * 100
+              : 0;
+
+          return (
+            <div key={item.name}>
+              <span>
+                <i style={{ background: item.color }} />
+                {item.name} ({percentage.toFixed(1)}%)
               </span>
 
-              <h3>Spending Intelligence</h3>
-
-              <p>
-                Automated analysis of your monthly spending patterns
-              </p>
+              <strong>{formatCurrency(item.value)}</strong>
             </div>
+          );
+        })}
+      </div>
+    </>
+  ) : (
+    <p>
+      No spending insights available yet. Add an expense to
+      activate spending analysis.
+    </p>
+  )}
+</section>
 
-            <Sparkles size={22} color="#65E8B5" />
-          </div>
-
-          {dashboardData.topSpendingCategory ? (
-            <>
-              <div
-                style={{
-                  padding: "20px",
-                  marginBottom: "22px",
-                  border: "1px solid rgba(101, 232, 181, 0.25)",
-                  borderRadius: "12px",
-                  background: "rgba(101, 232, 181, 0.06)",
-                }}
-              >
-                <span className="tek-section-label">
-                  HIGHEST SPENDING CATEGORY
-                </span>
-
-                <h2 style={{ margin: "12px 0 5px" }}>
-                  {dashboardData.topSpendingCategory.name}
-                </h2>
-
-                <h3 style={{ color: "#65E8B5", margin: 0 }}>
-                  {formatCurrency(
-                    dashboardData.topSpendingCategory.value
-                  )}
-                </h3>
-
-                <p>
-                  {dashboardData.topCategoryPercentage.toFixed(1)}% of your
-                  monthly expenses
-                </p>
-              </div>
-
-              <span className="tek-section-label">
-                TOP SPENDING CATEGORIES
-              </span>
-
-              <div className="spending-legend">
-                {dashboardData.topThreeCategories.map((item) => {
-                  const percentage =
-                    dashboardData.monthlyExpenses > 0
-                      ? (item.value / dashboardData.monthlyExpenses) * 100
-                      : 0;
-
-                  return (
-                    <div key={item.name}>
-                      <span>
-                        <i style={{ background: item.color }} />
-                        {item.name} ({percentage.toFixed(1)}%)
-                      </span>
-
-                      <strong>{formatCurrency(item.value)}</strong>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            <p>
-              No spending insights available yet. Add an expense to
-              activate TEK Intelligence.
-            </p>
-          )}
-        </section>
 
         {/* TEK SMART BUDGET MONITOR */}
         <section
