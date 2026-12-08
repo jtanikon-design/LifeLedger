@@ -1,5 +1,5 @@
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Wallet, TrendingUp, TrendingDown, PiggyBank,
@@ -164,6 +164,9 @@ function TransactionRow({ item, formatCurrency }) {
 
 function Dashboard() {
   const navigate = useNavigate();
+
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+
   useScrollReveal();
 
   const {
@@ -568,15 +571,118 @@ function Dashboard() {
             <h1>Command Center</h1>
           </div>
 
-          <div className="header-actions">
+          {/* TEK NOTIFICATION CENTER */}
+          <div
+            className="header-actions"
+            style={{
+              position: "relative",
+              overflow: "visible",
+              zIndex: 1000,
+            }}
+          >
             <button
               className="icon-button"
               aria-label="Notifications"
+              aria-expanded={notificationsOpen}
               type="button"
+              onClick={() => setNotificationsOpen((previous) => !previous)}
+              style={{ position: "relative" }}
             >
               <Bell size={19} />
-              <span className="notification-dot" />
+
+              {activeBudgetAlerts.length > 0 && (
+                <span className="notification-dot" />
+              )}
             </button>
+
+            {notificationsOpen && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: "55px",
+                  right: "0",
+                  width: "340px",
+                  maxWidth: "calc(100vw - 40px)",
+                  padding: "18px",
+                  borderRadius: "12px",
+                  background: "#102126",
+                  border: "1px solid rgba(0, 217, 255, 0.3)",
+                  boxShadow: "0 12px 35px rgba(0,0,0,0.45)",
+                  zIndex: 9999,
+                  overflow: "visible",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: "16px",
+                  }}
+                >
+                  <strong style={{ color: "#e5ffff", fontSize: "14px" }}>
+                    TEK NOTIFICATIONS
+                  </strong>
+
+                  <span style={{ color: "#00d9ff", fontSize: "11px" }}>
+                    {activeBudgetAlerts.length} ALERTS
+                  </span>
+                </div>
+
+                {activeBudgetAlerts.length === 0 ? (
+                  <p style={{ color: "#8999aa", fontSize: "13px", margin: 0 }}>
+                    All systems stable. No budget alerts detected.
+                  </p>
+                ) : (
+                  <div style={{ display: "grid", gap: "12px" }}>
+                    {activeBudgetAlerts.map((budget) => (
+                      <div
+                        key={budget.id}
+                        style={{
+                          padding: "12px",
+                          borderRadius: "8px",
+                          background: "rgba(255,255,255,0.035)",
+                          borderLeft: `3px solid ${
+                            budget.percentage >= 100 ? "#ff6262" : "#ffbd4a"
+                          }`,
+                        }}
+                      >
+                        <strong
+                          style={{
+                            display: "block",
+                            color: budget.percentage >= 100 ? "#ff7777" : "#ffbd4a",
+                            fontSize: "12px",
+                            marginBottom: "5px",
+                          }}
+                        >
+                          {budget.percentage > 100
+                            ? "OVERSPENDING ALERT"
+                            : budget.percentage >= 100
+                              ? "BUDGET LIMIT REACHED"
+                              : "BUDGET WARNING"}
+                        </strong>
+
+                        <span style={{ color: "#e5ffff", fontSize: "13px" }}>
+                          {budget.name}
+                        </span>
+
+                        <p
+                          style={{
+                            color: "#8999aa",
+                            fontSize: "11px",
+                            margin: "5px 0 0",
+                          }}
+                        >
+                          {formatCurrency(budget.spent)} spent of{" "}
+                          {formatCurrency(budget.limit)} (
+                          {Math.round(budget.percentage)}%)
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="header-date">
               {currentMonth}
