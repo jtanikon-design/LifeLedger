@@ -39,6 +39,15 @@ const categoryColors = [
   "#A5D6A7",
 ];
 
+const categoryAliases = {
+  "food & dining": ["food", "dining", "groceries", "restaurant"],
+  transportation: ["transport", "transportation", "travel", "fuel", "commute"],
+  shopping: ["online shopping"],
+  "home & utilities": ["bills", "utilities", "electricity", "internet", "rent", "home"],
+  "health & fitness": ["health", "fitness", "medical", "wellness"],
+  entertainment: ["movies", "movie", "games"],
+};
+
 function parseTransactionDate(value) {
   if (!value) return null;
 
@@ -159,6 +168,7 @@ function Dashboard() {
 
   const {
     transactions = [],
+    budgets = [],
     balance = 0,
     formatCurrency,
   } = useFinance();
@@ -166,6 +176,82 @@ function Dashboard() {
   const safeTransactions = Array.isArray(transactions)
     ? transactions
     : [];
+
+  const safeBudgets = Array.isArray(budgets)
+    ? budgets
+    : [];
+
+  // SMART BUDGET ALERT CALCULATIONS
+  const budgetAlerts = safeBudgets.map((budget) => {
+    const budgetCategory = String(
+      budget.category || "Overall"
+    ).toLowerCase().trim();
+
+    const now = new Date();
+
+    const isOverall =
+      budgetCategory === "overall" ||
+      budgetCategory === "custom";
+
+    const spent = safeTransactions
+      .filter((transaction) => {
+        const date = parseTransactionDate(transaction.date);
+
+        const transactionCategory = String(
+          transaction.category || ""
+        ).toLowerCase().trim();
+
+        const isCurrentMonth =
+          date &&
+          date.getFullYear() === now.getFullYear() &&
+          date.getMonth() === now.getMonth();
+
+        const matchesCategory =
+          budgetCategory === transactionCategory ||
+          (categoryAliases[budgetCategory] || []).includes(
+            transactionCategory
+          );
+
+        return (
+          String(transaction.type || "").toLowerCase() === "expense" &&
+          isCurrentMonth &&
+          (isOverall || matchesCategory)
+        );
+      })
+      .reduce(
+        (total, transaction) =>
+          total + (Number(transaction.amount) || 0),
+        0
+      );
+
+    const limit = Number(budget.limit) || 0;
+
+    const percentage = limit > 0
+      ? (spent / limit) * 100
+      : 0;
+
+    let status = "safe";
+
+    if (percentage > 100) {
+      status = "danger";
+    } else if (percentage >= 80) {
+      status = "warning";
+    }
+
+    return {
+      id: budget.id,
+      name: budget.name,
+      category: budget.category,
+      spent,
+      limit,
+      percentage,
+      status,
+    };
+  });
+
+  const activeBudgetAlerts = budgetAlerts.filter(
+    (budget) => budget.status !== "safe"
+  );
 
   const dashboardData = useMemo(() => {
     const now = new Date();
@@ -873,6 +959,155 @@ function Dashboard() {
               No spending insights available yet. Add an expense to
               activate TEK Intelligence.
             </p>
+          )}
+        </section>
+
+        {/* TEK SMART BUDGET MONITOR */}
+        <section
+          className="scroll-reveal"
+          style={{
+            marginTop: "32px",
+            marginBottom: "28px",
+            padding: "24px",
+            borderRadius: "14px",
+            border: "1px solid rgba(0, 220, 255, 0.2)",
+            background: "linear-gradient(135deg, rgba(0, 35, 48, 0.55), rgba(10, 18, 30, 0.85))",
+            boxShadow: "0 0 25px rgba(0, 200, 255, 0.05)",
+          }}
+        >
+          <div style={{ marginBottom: "20px" }}>
+            <div
+              style={{
+                color: "#00d9ff",
+                fontSize: "11px",
+                fontWeight: 800,
+                letterSpacing: "2px",
+              }}
+            >
+              TEK FINANCIAL ALERTS
+            </div>
+
+            <h2 style={{ margin: "8px 0", fontSize: "21px" }}>
+              SMART BUDGET MONITOR
+            </h2>
+
+            <p style={{ color: "#8999aa", fontSize: "13px", margin: 0 }}>
+              Monitoring your current month's spending limits.
+            </p>
+
+            <p style={{ color: "#00d9ff", fontSize: "12px", marginTop: "10px" }}>
+              {activeBudgetAlerts.length} budget
+              {activeBudgetAlerts.length === 1 ? "" : "s"} need attention
+            </p>
+          </div>
+
+          {budgetAlerts.length === 0 ? (
+            <p style={{ color: "#8999aa", fontSize: "13px" }}>
+              No budgets configured. Create a budget to activate TEK alerts.
+            </p>
+          ) : (
+            <div style={{ display: "grid", gap: "14px" }}>
+              {budgetAlerts.map((budget) => {
+                const isDanger = budget.status === "danger";
+                const isWarning = budget.status === "warning";
+
+                const statusColor = isDanger
+                  ? "#ff6262"
+                  : isWarning
+                    ? "#ffbd4a"
+                    : "#35d99a";
+
+                const statusText = isDanger
+                  ? "OVER BUDGET"
+                  : isWarning
+                    ? "NEAR LIMIT"
+                    : "ON TRACK";
+
+                return (
+                  <div
+                    key={budget.id}
+                    style={{
+                      padding: "16px",
+                      borderRadius: "10px",
+                      background: "rgba(255,255,255,0.025)",
+                      border: `1px solid ${statusColor}35`,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "12px",
+                        flexWrap: "wrap",
+                        marginBottom: "12px",
+                      }}
+                    >
+                      <div>
+                        <strong style={{ color: "#e6f2fa", fontSize: "14px" }}>
+                          {budget.name}
+                        </strong>
+
+                        <div style={{ color: "#8999aa", fontSize: "11px", marginTop: "4px" }}>
+                          {budget.category === "Overall" || budget.category === "Custom"
+                            ? "All expenses"
+                            : `Tracking: ${budget.category}`}
+                        </div>
+                      </div>
+
+                      <span
+                        style={{
+                          color: statusColor,
+                          fontSize: "10px",
+                          fontWeight: 800,
+                          letterSpacing: "1px",
+                        }}
+                      >
+                        {statusText}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        height: "7px",
+                        background: "rgba(255,255,255,0.08)",
+                        borderRadius: "20px",
+                        overflow: "hidden",
+                        marginBottom: "10px",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.min(budget.percentage, 100)}%`,
+                          height: "100%",
+                          background: statusColor,
+                          borderRadius: "20px",
+                          transition: "width 0.4s ease",
+                        }}
+                      />
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: "10px",
+                        color: "#9aabba",
+                        fontSize: "12px",
+                      }}
+                    >
+                      <span>
+                        {formatCurrency(budget.spent)} / {formatCurrency(budget.limit)}
+                      </span>
+
+                      <strong style={{ color: statusColor }}>
+                        {Math.round(budget.percentage)}%
+                      </strong>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </section>
 

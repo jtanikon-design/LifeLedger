@@ -37,25 +37,57 @@ const categoryAliases = {
   entertainment: ["entertainment", "movies", "movie", "games"],
 };
 
+
 function getBudgetSpent(budget, transactions) {
-  const budgetName = String(budget?.name || "").toLowerCase().trim();
+  const budgetCategory = String(
+    budget?.category || "Overall"
+  ).toLowerCase().trim();
 
-  if (!budgetName) return 0;
+  const now = new Date();
 
-  const aliases = categoryAliases[budgetName] || [budgetName];
+  const aliases = {
+    "food & dining": ["food", "dining", "groceries", "restaurant"],
+    transportation: ["transport", "travel", "fuel", "commute"],
+    shopping: ["online shopping"],
+    "home & utilities": ["bills", "utilities", "electricity", "internet", "rent", "home"],
+    "health & fitness": ["health", "fitness", "medical", "wellness"],
+    entertainment: ["movies", "movie", "games"],
+  };
 
   return transactions
     .filter((transaction) => {
-      const type = String(transaction.type || "").toLowerCase();
-      const category = String(transaction.category || "").toLowerCase().trim();
+      const date = new Date(`${transaction.date}T00:00:00`);
+
+      const isCurrentMonth =
+        !Number.isNaN(date.getTime()) &&
+        date.getFullYear() === now.getFullYear() &&
+        date.getMonth() === now.getMonth();
+
+      const transactionCategory = String(
+        transaction.category || ""
+      ).toLowerCase().trim();
+
+      const isOverall =
+        budgetCategory === "overall" ||
+        budgetCategory === "custom";
+
+      const matchesCategory =
+        budgetCategory === transactionCategory ||
+        (aliases[budgetCategory] || []).includes(transactionCategory);
 
       return (
-        type === "expense" &&
-        (aliases.includes(category) || category === budgetName)
+        String(transaction.type || "").toLowerCase() === "expense" &&
+        isCurrentMonth &&
+        (isOverall || matchesCategory)
       );
     })
-    .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
+    .reduce(
+      (total, transaction) =>
+        total + Number(transaction.amount || 0),
+      0
+    );
 }
+
 
 function Budgets() {
   const navigate = useNavigate();
@@ -73,13 +105,14 @@ function Budgets() {
   const [showEditModal, setShowEditModal] = useState(false);
 
   const [newBudget, setNewBudget] = useState({
-    name: "",
-    limit: "",
-  });
+  name: "",
+  limit: "",
+  category: "Overall",
+});
 
   const [editingBudget, setEditingBudget] = useState(null);
   const [editLimit, setEditLimit] = useState("");
-
+  const [editCategory, setEditCategory] = useState("Overall");
   const budgetData = useMemo(
     () =>
       budgets.map((budget) => ({
@@ -118,13 +151,17 @@ function Budgets() {
 
     const result = await addBudget({
       name: newBudget.name.trim(),
-      category: "Custom",
+      category: newBudget.category,
       limit: Number(newBudget.limit),
       spent: 0,
     });
 
     if (result) {
-      setNewBudget({ name: "", limit: "" });
+      setNewBudget({
+  name: "",
+  limit: "",
+  category: "Overall",
+});
       setShowModal(false);
     }
   };
@@ -133,6 +170,11 @@ function Budgets() {
   const handleOpenEdit = (budget) => {
     setEditingBudget(budget);
     setEditLimit(String(budget.limit));
+    setEditCategory(
+  budget.category === "Custom" || !budget.category
+    ? "Overall"
+    : budget.category
+);
     setShowEditModal(true);
   };
 
@@ -144,6 +186,7 @@ function Budgets() {
 
     const success = await updateBudget(editingBudget.id, {
       limit: Number(editLimit),
+      category: editCategory,
     });
 
     if (success) {
@@ -442,7 +485,7 @@ function Budgets() {
             </div>
 
             <form onSubmit={handleAddBudget}>
-              <label>Budget category</label>
+              <label>Budget name</label>
               <input
                 type="text"
                 placeholder="e.g. Education"
@@ -452,7 +495,25 @@ function Budgets() {
                 }
                 required
               />
-
+              <label>Track spending for</label>
+<select
+  value={newBudget.category}
+  onChange={(e) =>
+    setNewBudget({
+      ...newBudget,
+      category: e.target.value,
+    })
+  }
+>
+  <option value="Overall">All expenses (Overall)</option>
+  <option value="Food & Dining">Food & Dining</option>
+  <option value="Transportation">Transportation</option>
+  <option value="Shopping">Shopping</option>
+  <option value="Home & Utilities">Home & Utilities</option>
+  <option value="Health & Fitness">Health & Fitness</option>
+  <option value="Entertainment">Entertainment</option>
+  <option value="Other">Other</option>
+</select>
               <label>Budget limit ({currency || "INR"})</label>
               <input
                 type="number"
@@ -496,13 +557,26 @@ function Budgets() {
             </div>
 
             <form onSubmit={handleUpdateBudget}>
-              <label>Budget category</label>
+              <label>Budget name</label>
               <input
                 type="text"
                 value={editingBudget.name}
                 disabled
               />
-
+              <label>Track spending for</label>
+<select
+  value={editCategory}
+  onChange={(e) => setEditCategory(e.target.value)}
+>
+  <option value="Overall">All expenses (Overall)</option>
+  <option value="Food & Dining">Food & Dining</option>
+  <option value="Transportation">Transportation</option>
+  <option value="Shopping">Shopping</option>
+  <option value="Home & Utilities">Home & Utilities</option>
+  <option value="Health & Fitness">Health & Fitness</option>
+  <option value="Entertainment">Entertainment</option>
+  <option value="Other">Other</option>
+</select>
               <label>New budget limit ({currency || "INR"})</label>
               <input
                 type="number"
