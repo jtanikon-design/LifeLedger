@@ -1,6 +1,8 @@
 
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&display=swap');
 
+@import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap');
+
 :root {
   font-family: 'DM Sans', sans-serif;
   color: #d9eeee;
@@ -4379,4 +4381,421 @@ button:focus-visible {
   .tek-transactions .tek-database-footer {
     font-size: 8px;
   }
+}
+
+/* =====================================
+   LIFELEDGER AUTHENTICATION SCREENS
+===================================== */
+
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 30px 20px;
+  background:
+    radial-gradient(circle at 50% 20%, rgba(0, 220, 255, 0.13), transparent 40%),
+    linear-gradient(135deg, #06120f, #071b20, #02090d);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 38px;
+  border: 1px solid rgba(0, 220, 255, 0.35);
+  border-radius: 18px;
+  background: rgba(7, 22, 27, 0.94);
+  box-shadow:
+    0 0 35px rgba(0, 200, 255, 0.10),
+    inset 0 0 25px rgba(0, 200, 255, 0.035);
+  text-align: center;
+}
+
+.auth-logo {
+  width: 65px;
+  height: 65px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 18px;
+  color: #00e5ff;
+  border: 1px solid rgba(0, 229, 255, 0.55);
+  border-radius: 16px;
+  background: rgba(0, 229, 255, 0.09);
+  box-shadow: 0 0 22px rgba(0, 229, 255, 0.2);
+}
+
+.auth-card h1 {
+  margin: 0;
+  color: #e8fbff;
+  font-size: 27px;
+  letter-spacing: 4px;
+  font-weight: 800;
+}
+
+.auth-subtitle {
+  margin-top: 7px;
+  color: #00d9f5;
+  font-size: 10px;
+  letter-spacing: 4px;
+  font-weight: 700;
+}
+
+.auth-divider {
+  height: 1px;
+  margin: 25px 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(0, 220, 255, 0.65),
+    transparent
+  );
+}
+
+.auth-card h2 {
+  color: #e5faff;
+  font-size: 22px;
+  margin-bottom: 8px;
+}
+
+.auth-description {
+  color: #91aeb7;
+  font-size: 13px;
+  margin-bottom: 28px;
+}
+
+.auth-card form {
+  text-align: left;
+}
+
+.auth-card form label {
+  display: block;
+  color: #b9dce3;
+  font-size: 12px;
+  margin: 18px 0 8px;
+}
+
+.auth-input {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  height: 48px;
+  border: 1px solid rgba(0, 220, 255, 0.2);
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.25);
+  color: #00dfff;
+}
+
+.auth-input:focus-within {
+  border-color: #00dfff;
+  box-shadow: 0 0 12px rgba(0, 220, 255, 0.13);
+}
+
+.auth-input input {
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #e8fbff;
+  font-size: 13px;
+}
+
+.auth-input input::placeholder {
+  color: #607b83;
+}
+
+.auth-card form button {
+  width: 100%;
+  min-height: 49px;
+  margin-top: 25px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid #00dfff;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #007f91, #00576b);
+  color: white;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: 0.25s ease;
+}
+
+.auth-card form button:hover {
+  background: linear-gradient(135deg, #00a9bd, #00768c);
+  box-shadow: 0 0 20px rgba(0, 220, 255, 0.3);
+}
+
+.auth-card form button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-error {
+  margin-top: 15px;
+  color: #ff7777;
+  font-size: 12px;
+}
+
+.auth-footer {
+  margin-top: 25px;
+  color: #91aeb7;
+  font-size: 13px;
+}
+
+.auth-footer a {
+  color: #00dfff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.auth-footer a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 480px) {
+  .auth-card {
+    padding: 28px 22px;
+  }
+
+  .auth-card h1 {
+    font-size: 23px;
+  }
+}
+
+/* COMMANDER LOGOUT */
+
+.tek-settings-logout {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid rgba(255, 90, 90, 0.45);
+  border-radius: 9px;
+  background: rgba(255, 65, 65, 0.08);
+  color: #ff7777;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: 0.25s ease;
+}
+
+.tek-settings-logout:hover {
+  background: rgba(255, 65, 65, 0.18);
+  border-color: #ff7777;
+  box-shadow: 0 0 15px rgba(255, 65, 65, 0.15);
+}
+
+/* =========================================
+   LIFELEDGER — GLOBAL TYPOGRAPHY UPGRADE
+   Cleaner fonts, larger text, better spacing
+========================================= */
+
+body {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  letter-spacing: 0.1px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Main page headings */
+.tek-header h1,
+.premium-header h1 {
+  font-size: 34px !important;
+  line-height: 1.25;
+  letter-spacing: -0.7px;
+}
+
+/* Section headings */
+.tek-section-heading h3,
+.premium-panel-heading h3 {
+  font-size: 22px !important;
+  line-height: 1.4;
+}
+
+/* Intro headings */
+.tek-transaction-intro h2 {
+  font-size: clamp(30px, 3.5vw, 43px) !important;
+  line-height: 1.25;
+  letter-spacing: -0.6px;
+}
+
+/* General descriptions */
+.tek-dashboard p,
+.tek-transactions p,
+.tek-settings p,
+.tek-goals p,
+.tek-budgets p {
+  line-height: 1.75;
+  letter-spacing: 0.15px;
+}
+
+/* Sidebar navigation */
+.tek-nav-item,
+.premium-nav-item {
+  font-size: 14px !important;
+  letter-spacing: 0.15px;
+  line-height: 1.5;
+}
+
+/* Sidebar labels */
+.tek-sidebar-label,
+.tek-sidebar-version,
+.tek-system-status {
+  font-size: 12px !important;
+  letter-spacing: 1.2px;
+}
+
+/* Small section labels */
+.tek-header-eyebrow,
+.tek-intro-tag,
+.tek-live-label,
+.tek-section-label {
+  font-size: 12px !important;
+  letter-spacing: 1.5px;
+  line-height: 1.5;
+}
+
+/* Dashboard cards */
+.tek-stat-label {
+  font-size: 14px !important;
+}
+
+.tek-stat-card h2 {
+  font-size: 28px !important;
+}
+
+.tek-stat-foot {
+  font-size: 11px !important;
+}
+
+/* Transaction information */
+.tek-transaction-info strong {
+  font-size: 14px !important;
+}
+
+.tek-transaction-info span,
+.tek-transaction-date {
+  font-size: 12px !important;
+}
+
+.tek-transaction-amount {
+  font-size: 14px !important;
+}
+
+/* Budget and goal information */
+.tek-budgets,
+.tek-goals {
+  font-size: 15px;
+}
+
+.tek-budgets label,
+.tek-goals label,
+.tek-settings label {
+  font-size: 12px !important;
+  letter-spacing: 1px;
+  line-height: 1.6;
+}
+
+/* Settings panels */
+.tek-settings .tek-settings-panel-heading h2 {
+  font-size: 19px;
+  line-height: 1.4;
+}
+
+.tek-settings .tek-settings-panel-heading p {
+  font-size: 14px;
+}
+
+.tek-settings .tek-setting-row strong {
+  font-size: 14px;
+}
+
+.tek-settings .tek-setting-row span {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* Buttons and form controls */
+.tek-dashboard button,
+.tek-transactions button,
+.tek-settings button,
+.tek-budgets button,
+.tek-goals button {
+  letter-spacing: 0.2px;
+}
+
+.tek-settings input,
+.tek-settings select,
+.tek-budgets input,
+.tek-budgets select,
+.tek-goals input,
+.tek-goals select {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  padding: 13px 15px;
+}
+
+/* Improve spacing between sections */
+.tek-resource-section {
+  margin-bottom: 38px;
+}
+
+.tek-stats-grid {
+  gap: 20px;
+}
+
+.tek-settings .tek-settings-layout {
+  gap: 26px;
+}
+
+/* Improve readability on smaller screens */
+@media (max-width: 768px) {
+  .tek-header h1,
+  .premium-header h1 {
+    font-size: 28px !important;
+  }
+
+  .tek-transaction-intro h2 {
+    font-size: 29px !important;
+  }
+
+  .tek-section-heading h3,
+  .premium-panel-heading h3 {
+    font-size: 19px !important;
+  }
+}
+
+/* REPLIT-INSPIRED TYPOGRAPHY */
+
+body,
+button,
+input,
+select,
+textarea {
+  font-family: 'Figtree', sans-serif !important;
+}
+
+body {
+  font-size: 16px;
+  line-height: 1.6;
+  letter-spacing: 0;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: 'Figtree', sans-serif !important;
+  letter-spacing: -0.5px;
+}
+
+p, span, label, a {
+  letter-spacing: 0;
 }

@@ -77,63 +77,66 @@ db.exec(`
   );
 `);
 
-// Find the first registered user
-const firstUser = db.prepare(
-  "SELECT id FROM users ORDER BY id ASC LIMIT 1"
-).get();
 
-// Add user ownership to existing tables
-function addUserOwnership(tableName) {
-  const columns = db.prepare(
-    `PRAGMA table_info(${tableName})`
-  ).all();
+// ATOMIC USER OWNERSHIP MIGRATIONS
+const migrateOwnership = db.transaction(() => {
+  const firstUser = db.prepare(
+    "SELECT id FROM users ORDER BY id ASC LIMIT 1"
+  ).get();
 
-  if (!columns.some((column) => column.name === "user_id")) {
-    db.exec(`
-      ALTER TABLE ${tableName}
-      ADD COLUMN user_id INTEGER REFERENCES users(id)
-    `);
+  function addUserOwnership(tableName) {
+    const columns = db.prepare(
+      `PRAGMA table_info(${tableName})`
+    ).all();
+
+    if (!columns.some((column) => column.name === "user_id")) {
+      db.exec(`
+        ALTER TABLE ${tableName}
+        ADD COLUMN user_id INTEGER REFERENCES users(id)
+      `);
+    }
+
+    // Assign unowned existing records to the first account.
+    // Never change records that already have an owner.
+    if (firstUser) {
+      db.prepare(`
+        UPDATE ${tableName}
+        SET user_id = ?
+        WHERE user_id IS NULL
+      `).run(firstUser.id);
+    }
   }
 
-  // Assign existing records to the first account.
-  // Records that already have an owner are never reassigned.
-  if (firstUser) {
-    db.prepare(`
-      UPDATE ${tableName}
-      SET user_id = ?
-      WHERE user_id IS NULL
-    `).run(firstUser.id);
-  }
-}
+  // Migrate all user-owned tables
+  addUserOwnership("transactions");
+  addUserOwnership("budgets");
+  addUserOwnership("goals");
+  addUserOwnership("profiles");
+  addUserOwnership("preferences");
 
-// Migrate all user-owned data
-addUserOwnership("transactions");
-addUserOwnership("budgets");
-addUserOwnership("goals");
-addUserOwnership("profiles");
-addUserOwnership("preferences");
+  // User-specific indexes
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_transactions_user_id
+    ON transactions(user_id);
 
-// Indexes for faster user-specific queries
-db.exec(`
-  CREATE INDEX IF NOT EXISTS idx_transactions_user_id
-  ON transactions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_budgets_user_id
+    ON budgets(user_id);
 
-  CREATE INDEX IF NOT EXISTS idx_budgets_user_id
-  ON budgets(user_id);
+    CREATE INDEX IF NOT EXISTS idx_goals_user_id
+    ON goals(user_id);
 
-  CREATE INDEX IF NOT EXISTS idx_goals_user_id
-  ON goals(user_id);
-`);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_user_id
+    ON profiles(user_id);
 
-// Each user can have only one profile and one preferences record
-db.exec(`
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_user_id
-  ON profiles(user_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_preferences_user_id
+    ON preferences(user_id);
+  `);
+});
 
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_preferences_user_id
-  ON preferences(user_id);
-`);
+// Run all migrations as one transaction
+migrateOwnership();
 
+console.log("USER OWNERSHIP MIGRATIONS COMPLETED");
 console.log("LIFELEDGER DATABASE CONNECTED");
 console.log("USER AUTHENTICATION TABLE READY");
 console.log("TRANSACTION OWNERSHIP MIGRATION READY");

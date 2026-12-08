@@ -8,35 +8,14 @@ import {
 } from "react";
 
 import API from "../services/api";
+import { useAuth } from "./AuthContext";
 
 const FinanceContext = createContext(null);
 
-const initialTransactions = [
-  { id: 1, title: "Monthly Salary", amount: 45000, category: "Salary", type: "income", date: "2026-12-01" },
-  { id: 2, title: "Grocery Shopping", amount: 1800, category: "Food", type: "expense", date: "2026-12-02" },
-  { id: 3, title: "Freelance Project", amount: 8000, category: "Freelance", type: "income", date: "2026-12-03" },
-  { id: 4, title: "Electricity Bill", amount: 1200, category: "Utilities", type: "expense", date: "2026-12-04" },
-  { id: 5, title: "Movie Night", amount: 650, category: "Entertainment", type: "expense", date: "2026-12-05" },
-  { id: 6, title: "Online Shopping", amount: 2400, category: "Shopping", type: "expense", date: "2026-12-05" },
-  { id: 7, title: "Investment Return", amount: 2500, category: "Investment", type: "income", date: "2026-12-06" },
-  { id: 8, title: "Internet Bill", amount: 799, category: "Utilities", type: "expense", date: "2026-12-06" },
-];
-
-const initialBudgets = [
-  { id: 1, name: "Food & Dining", category: "Lifestyle", limit: 8000, spent: 5200 },
-  { id: 2, name: "Transportation", category: "Travel", limit: 4000, spent: 1800 },
-  { id: 3, name: "Shopping", category: "Lifestyle", limit: 5000, spent: 4200 },
-  { id: 4, name: "Home & Utilities", category: "Essentials", limit: 6000, spent: 2500 },
-  { id: 5, name: "Health & Fitness", category: "Wellness", limit: 3000, spent: 900 },
-  { id: 6, name: "Entertainment", category: "Lifestyle", limit: 2500, spent: 2200 },
-];
-
-const initialGoals = [
-  { id: 1, name: "Emergency Fund", target: 100000, saved: 35000, deadline: "2027-12-31" },
-  { id: 2, name: "New Laptop", target: 75000, saved: 42000, deadline: "2027-06-30" },
-  { id: 3, name: "Dream Vacation", target: 50000, saved: 18000, deadline: "2027-10-31" },
-  { id: 4, name: "Investment Fund", target: 200000, saved: 65000, deadline: "2028-12-31" },
-];
+// Default data is used only as a fallback for formatting and normalization.
+const initialTransactions = [];
+const initialBudgets = [];
+const initialGoals = [];
 
 function loadData(key, fallback) {
   try {
@@ -70,7 +49,6 @@ function normalizeDatabaseBudget(budget) {
   };
 }
 
-// Convert SQLite goal format into frontend format
 function normalizeDatabaseGoal(goal) {
   return {
     id: goal.id,
@@ -82,56 +60,150 @@ function normalizeDatabaseGoal(goal) {
   };
 }
 
+// Check whether a legacy item already exists in the database.
+function sameTransaction(a, b) {
+  return (
+    a.title === b.title &&
+    Number(a.amount) === Number(b.amount) &&
+    a.type === b.type &&
+    (a.category || "Other") === (b.category || "Other") &&
+    a.date === b.date
+  );
+}
+
+function sameBudget(a, b) {
+  return (
+    a.name === b.name &&
+    (a.category || "Other") === (b.category || "Other") &&
+    Number(a.limit_amount ?? a.limit) === Number(b.limit) &&
+    Number(a.spent || 0) === Number(b.spent || 0)
+  );
+}
+
+function sameGoal(a, b) {
+  return (
+    a.name === b.name &&
+    Number(a.target) === Number(b.target) &&
+    Number(a.saved || 0) === Number(b.saved || 0) &&
+    (a.deadline || "") === (b.deadline || "")
+  );
+}
+
 export function FinanceProvider({ children }) {
+  const { user } = useAuth();
+
+  const userId = user?.id;
+
+  // Every account receives separate browser storage keys.
+  const storagePrefix = `lifeledger-user-${userId}`;
+
+  const transactionStorageKey = `${storagePrefix}-transactions`;
+  const budgetStorageKey = `${storagePrefix}-budgets`;
+  const goalStorageKey = `${storagePrefix}-goals`;
+  const preferencesStorageKey = `${storagePrefix}-preferences`;
+
   const [transactions, setTransactions] = useState(() => {
-    const saved = loadData("lifeledger-transactions", initialTransactions);
-    return Array.isArray(saved) ? saved : initialTransactions;
+    const saved = loadData(transactionStorageKey, []);
+    return Array.isArray(saved) ? saved : [];
   });
 
   const [budgets, setBudgets] = useState(() =>
-    normalizeBudgets(loadData("lifeledger-budgets", initialBudgets))
+    normalizeBudgets(loadData(budgetStorageKey, []))
   );
 
   const [goals, setGoals] = useState(() => {
-    const saved = loadData("lifeledger-goals", initialGoals);
-    return Array.isArray(saved) ? saved : initialGoals;
+    const saved = loadData(goalStorageKey, []);
+    return Array.isArray(saved) ? saved : [];
   });
 
   const [currency, setCurrency] = useState(() => {
-    const preferences = loadData("lifeledger-preferences", {});
+    const preferences = loadData(preferencesStorageKey, {});
     return preferences.currency || "INR";
   });
 
-  // Prevent duplicate database synchronization in StrictMode
   const syncStarted = useRef(false);
-  const budgetSyncStarted = useRef(false);
-  const goalSyncStarted = useRef(false);
 
-  // Load and migrate transactions
+  // Load account data and safely handle the old browser backup.
   useEffect(() => {
-    if (syncStarted.current) return;
+    if (!userId || syncStarted.current) return;
 
     syncStarted.current = true;
 
-    const syncTransactions = async () => {
+    let cancelled = false;
+
+    const syncFinanceData = async () => {
       try {
-        const response = await API.get("/transactions");
+        // Load only the currently authenticated user's database records.
+        const [
+          transactionResponse,
+          budgetResponse,
+          goalResponse,
+        ] = await Promise.all([
+          API.get("/transactions"),
+          API.get("/budgets"),
+          API.get("/goals"),
+        ]);
 
-        let serverTransactions = response.data.transactions || [];
+        let serverTransactions =
+          transactionResponse.data.transactions || [];
 
-        const migrationKey = "lifeledger-transactions-migrated-to-api";
-        const migrationComplete =
-          localStorage.getItem(migrationKey) === "true";
+        let serverBudgets =
+          budgetResponse.data.budgets || [];
 
-        if (!migrationComplete) {
+        let serverGoals =
+          goalResponse.data.goals || [];
+
+        /*
+          LEGACY DATA PROTECTION
+
+          Old versions used shared browser storage keys.
+          We allow that old backup to migrate only once.
+
+          If the old migration flags already exist, the
+          previous migration has already been attempted.
+          We never copy that shared backup into another account.
+        */
+
+        const ownerKey = "lifeledger-legacy-migration-owner";
+
+        const oldMigrationFlags = [
+          "lifeledger-transactions-migrated-to-api",
+          "lifeledger-budgets-migrated-to-api",
+          "lifeledger-goals-migrated-to-api",
+        ];
+
+        let migrationOwner = localStorage.getItem(ownerKey);
+
+        if (!migrationOwner) {
+          const oldMigrationAlreadyAttempted =
+            oldMigrationFlags.some(
+              (key) => localStorage.getItem(key) === "true"
+            );
+
+          if (oldMigrationAlreadyAttempted) {
+            migrationOwner = "legacy-already-migrated";
+
+            localStorage.setItem(ownerKey, migrationOwner);
+          } else {
+            migrationOwner = `pending-${userId}`;
+
+            localStorage.setItem(ownerKey, migrationOwner);
+          }
+        }
+
+        const currentUserOwnsLegacyData =
+          migrationOwner === `pending-${userId}`;
+
+        if (currentUserOwnsLegacyData) {
+          // Migrate old transactions.
           const legacyTransactions = loadData(
             "lifeledger-transactions",
-            initialTransactions
+            []
           );
 
           if (Array.isArray(legacyTransactions)) {
             for (const transaction of legacyTransactions) {
-              const validTransaction =
+              const valid =
                 transaction &&
                 transaction.title &&
                 ["income", "expense"].includes(transaction.type) &&
@@ -139,20 +211,17 @@ export function FinanceProvider({ children }) {
                 Number(transaction.amount) > 0 &&
                 transaction.date;
 
-              if (!validTransaction) continue;
+              if (!valid) continue;
 
-              const alreadyExists = serverTransactions.some(
-                (saved) =>
-                  saved.title === transaction.title &&
-                  Number(saved.amount) === Number(transaction.amount) &&
-                  saved.type === transaction.type &&
-                  saved.category === (transaction.category || "Other") &&
-                  saved.date === transaction.date
-              );
+              if (
+                serverTransactions.some((saved) =>
+                  sameTransaction(saved, transaction)
+                )
+              ) {
+                continue;
+              }
 
-              if (alreadyExists) continue;
-
-              const savedResponse = await API.post("/transactions", {
+              const response = await API.post("/transactions", {
                 title: transaction.title,
                 amount: Number(transaction.amount),
                 type: transaction.type,
@@ -160,145 +229,67 @@ export function FinanceProvider({ children }) {
                 date: transaction.date,
               });
 
-              serverTransactions.push(savedResponse.data.transaction);
+              serverTransactions.push(response.data.transaction);
             }
           }
 
-          localStorage.setItem(migrationKey, "true");
-        }
-
-        const updatedResponse = await API.get("/transactions");
-
-        setTransactions(updatedResponse.data.transactions || []);
-
-        console.log("LIFELEDGER TRANSACTIONS SYNCED WITH DATABASE");
-      } catch (error) {
-        console.error("Transaction database sync failed:", error);
-        window.alert(
-          "Could not connect to the LifeLedger database. Please make sure the backend server is running."
-        );
-      }
-    };
-
-    syncTransactions();
-  }, []);
-
-  // Load and migrate budgets
-  useEffect(() => {
-    if (budgetSyncStarted.current) return;
-
-    budgetSyncStarted.current = true;
-
-    const syncBudgets = async () => {
-      try {
-        const response = await API.get("/budgets");
-
-        let serverBudgets = response.data.budgets || [];
-
-        const migrationKey = "lifeledger-budgets-migrated-to-api";
-        const migrationComplete =
-          localStorage.getItem(migrationKey) === "true";
-
-        if (!migrationComplete) {
+          // Migrate old budgets.
           const legacyBudgets = normalizeBudgets(
-            loadData("lifeledger-budgets", initialBudgets)
+            loadData("lifeledger-budgets", [])
           );
 
           for (const budget of legacyBudgets) {
-            const validBudget =
+            const valid =
               budget &&
               budget.name &&
               Number.isFinite(Number(budget.limit)) &&
               Number(budget.limit) > 0;
 
-            if (!validBudget) continue;
+            if (!valid) continue;
 
-            const alreadyExists = serverBudgets.some(
-              (saved) =>
-                saved.name === budget.name &&
-                saved.category === (budget.category || "Other") &&
-                Number(saved.limit_amount) === Number(budget.limit) &&
-                Number(saved.spent) === Number(budget.spent || 0)
-            );
+            if (
+              serverBudgets.some((saved) =>
+                sameBudget(saved, budget)
+              )
+            ) {
+              continue;
+            }
 
-            if (alreadyExists) continue;
-
-            const savedResponse = await API.post("/budgets", {
+            const response = await API.post("/budgets", {
               name: budget.name,
               category: budget.category || "Other",
               limit: Number(budget.limit),
               spent: Number(budget.spent) || 0,
             });
 
-            serverBudgets.push(savedResponse.data.budget);
+            serverBudgets.push(response.data.budget);
           }
 
-          localStorage.setItem(migrationKey, "true");
-        }
-
-        const updatedResponse = await API.get("/budgets");
-
-        setBudgets(
-          (updatedResponse.data.budgets || []).map(normalizeDatabaseBudget)
-        );
-
-        console.log("LIFELEDGER BUDGETS SYNCED WITH DATABASE");
-      } catch (error) {
-        console.error("Budget database sync failed:", error);
-
-        window.alert(
-          error.response?.data?.message ||
-          "Could not load budgets from the database. Please check your backend server."
-        );
-      }
-    };
-
-    syncBudgets();
-  }, []);
-
-  // Load and migrate goals
-  useEffect(() => {
-    if (goalSyncStarted.current) return;
-
-    goalSyncStarted.current = true;
-
-    const syncGoals = async () => {
-      try {
-        const response = await API.get("/goals");
-
-        let serverGoals = response.data.goals || [];
-
-        const migrationKey = "lifeledger-goals-migrated-to-api";
-        const migrationComplete =
-          localStorage.getItem(migrationKey) === "true";
-
-        if (!migrationComplete) {
+          // Migrate old goals.
           const legacyGoals = loadData(
             "lifeledger-goals",
-            initialGoals
+            []
           );
 
           if (Array.isArray(legacyGoals)) {
             for (const goal of legacyGoals) {
-              const validGoal =
+              const valid =
                 goal &&
                 goal.name &&
                 Number.isFinite(Number(goal.target)) &&
                 Number(goal.target) > 0;
 
-              if (!validGoal) continue;
+              if (!valid) continue;
 
-              const alreadyExists = serverGoals.some(
-                (saved) =>
-                  saved.name === goal.name &&
-                  Number(saved.target) === Number(goal.target) &&
-                  Number(saved.saved) === Number(goal.saved || 0) &&
-                  (saved.deadline || "") === (goal.deadline || "")
-              );
+              if (
+                serverGoals.some((saved) =>
+                  sameGoal(saved, goal)
+                )
+              ) {
+                continue;
+              }
 
-              if (alreadyExists) continue;
-
-              const savedResponse = await API.post("/goals", {
+              const response = await API.post("/goals", {
                 name: goal.name,
                 target: Number(goal.target),
                 saved: Number(goal.saved) || 0,
@@ -306,71 +297,114 @@ export function FinanceProvider({ children }) {
                 color: goal.color || "",
               });
 
-              serverGoals.push(savedResponse.data.goal);
+              serverGoals.push(response.data.goal);
             }
           }
 
-          localStorage.setItem(migrationKey, "true");
+          // Migration completed for this account.
+          localStorage.setItem(ownerKey, String(userId));
         }
 
-        const updatedResponse = await API.get("/goals");
+        // Fetch the final database records after migration.
+        const [
+          finalTransactions,
+          finalBudgets,
+          finalGoals,
+        ] = await Promise.all([
+          API.get("/transactions"),
+          API.get("/budgets"),
+          API.get("/goals"),
+        ]);
+
+        if (cancelled) return;
+
+        setTransactions(
+          finalTransactions.data.transactions || []
+        );
+
+        setBudgets(
+          (finalBudgets.data.budgets || []).map(
+            normalizeDatabaseBudget
+          )
+        );
 
         setGoals(
-          (updatedResponse.data.goals || []).map(normalizeDatabaseGoal)
+          (finalGoals.data.goals || []).map(
+            normalizeDatabaseGoal
+          )
         );
 
-        console.log("LIFELEDGER GOALS SYNCED WITH DATABASE");
+        console.log(
+          `LIFELEDGER FINANCIAL DATA SYNCED FOR USER ${userId}`
+        );
       } catch (error) {
-        console.error("Goal database sync failed:", error);
+        console.error("Finance database sync failed:", error);
 
-        window.alert(
-          error.response?.data?.message ||
-          "Could not load goals from the database. Please check your backend server."
-        );
+        if (!cancelled) {
+          window.alert(
+            error.response?.data?.message ||
+              "Could not connect to the LifeLedger database. Please check your backend."
+          );
+        }
       }
     };
 
-    syncGoals();
-  }, []);
+    syncFinanceData();
 
-  // Save transactions locally as backup
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  // Save transactions to this account's private browser backup.
   useEffect(() => {
+    if (!userId) return;
+
     localStorage.setItem(
-      "lifeledger-transactions",
+      transactionStorageKey,
       JSON.stringify(transactions)
     );
-  }, [transactions]);
+  }, [transactions, transactionStorageKey, userId]);
 
-  // Save budgets locally as backup
+  // Save budgets to this account's private browser backup.
   useEffect(() => {
+    if (!userId) return;
+
     localStorage.setItem(
-      "lifeledger-budgets",
+      budgetStorageKey,
       JSON.stringify(budgets)
     );
-  }, [budgets]);
+  }, [budgets, budgetStorageKey, userId]);
 
-  // Save goals locally as backup
+  // Save goals to this account's private browser backup.
   useEffect(() => {
+    if (!userId) return;
+
     localStorage.setItem(
-      "lifeledger-goals",
+      goalStorageKey,
       JSON.stringify(goals)
     );
-  }, [goals]);
+  }, [goals, goalStorageKey, userId]);
 
-  // Save currency preference
+  // Save this account's currency preference.
   useEffect(() => {
-    const preferences = loadData("lifeledger-preferences", {});
+    if (!userId) return;
+
+    const preferences = loadData(
+      preferencesStorageKey,
+      {}
+    );
 
     localStorage.setItem(
-      "lifeledger-preferences",
+      preferencesStorageKey,
       JSON.stringify({
         ...preferences,
         currency,
       })
     );
-  }, [currency]);
+  }, [currency, preferencesStorageKey, userId]);
 
-  // Shared currency formatter
+  // Shared currency formatter.
   const formatCurrency = (amount) => {
     return new Intl.NumberFormat("en-IN", {
       style: "currency",
@@ -379,10 +413,13 @@ export function FinanceProvider({ children }) {
     }).format(Number(amount) || 0);
   };
 
-  // ADD TRANSACTION TO SQLITE
+  // ADD TRANSACTION.
   const addTransaction = async (transaction) => {
     try {
-      const response = await API.post("/transactions", transaction);
+      const response = await API.post(
+        "/transactions",
+        transaction
+      );
 
       const savedTransaction = response.data.transaction;
 
@@ -397,20 +434,22 @@ export function FinanceProvider({ children }) {
 
       window.alert(
         error.response?.data?.message ||
-        "Could not save transaction. Check your backend server."
+          "Could not save transaction. Check your backend server."
       );
 
       return null;
     }
   };
 
-  // DELETE TRANSACTION FROM SQLITE
+  // DELETE TRANSACTION.
   const deleteTransaction = async (id) => {
     try {
       await API.delete(`/transactions/${id}`);
 
       setTransactions((previous) =>
-        previous.filter((transaction) => transaction.id !== id)
+        previous.filter(
+          (transaction) => transaction.id !== id
+        )
       );
 
       return true;
@@ -419,14 +458,14 @@ export function FinanceProvider({ children }) {
 
       window.alert(
         error.response?.data?.message ||
-        "Could not delete transaction."
+          "Could not delete transaction."
       );
 
       return false;
     }
   };
 
-  // ADD BUDGET TO SQLITE
+  // ADD BUDGET.
   const addBudget = async (budget) => {
     try {
       const response = await API.post("/budgets", {
@@ -436,7 +475,9 @@ export function FinanceProvider({ children }) {
         spent: Number(budget.spent) || 0,
       });
 
-      const savedBudget = normalizeDatabaseBudget(response.data.budget);
+      const savedBudget = normalizeDatabaseBudget(
+        response.data.budget
+      );
 
       setBudgets((previous) => [
         ...previous,
@@ -449,14 +490,14 @@ export function FinanceProvider({ children }) {
 
       window.alert(
         error.response?.data?.message ||
-        "Could not save budget. Check your backend server."
+          "Could not save budget. Check your backend server."
       );
 
       return null;
     }
   };
 
-  // UPDATE BUDGET IN SQLITE
+  // UPDATE BUDGET.
   const updateBudget = async (id, updatedBudget) => {
     try {
       const currentBudget = budgets.find(
@@ -477,11 +518,15 @@ export function FinanceProvider({ children }) {
         spent: Number(mergedBudget.spent) || 0,
       });
 
-      const savedBudget = normalizeDatabaseBudget(response.data.budget);
+      const savedBudget = normalizeDatabaseBudget(
+        response.data.budget
+      );
 
       setBudgets((previous) =>
         previous.map((budget) =>
-          String(budget.id) === String(id) ? savedBudget : budget
+          String(budget.id) === String(id)
+            ? savedBudget
+            : budget
         )
       );
 
@@ -491,20 +536,22 @@ export function FinanceProvider({ children }) {
 
       window.alert(
         error.response?.data?.message ||
-        "Could not update budget. Check your backend server."
+          "Could not update budget. Check your backend."
       );
 
       return false;
     }
   };
 
-  // DELETE BUDGET FROM SQLITE
+  // DELETE BUDGET.
   const deleteBudget = async (id) => {
     try {
       await API.delete(`/budgets/${id}`);
 
       setBudgets((previous) =>
-        previous.filter((budget) => String(budget.id) !== String(id))
+        previous.filter(
+          (budget) => String(budget.id) !== String(id)
+        )
       );
 
       return true;
@@ -513,14 +560,14 @@ export function FinanceProvider({ children }) {
 
       window.alert(
         error.response?.data?.message ||
-        "Could not delete budget."
+          "Could not delete budget."
       );
 
       return false;
     }
   };
 
-  // ADD GOAL TO SQLITE
+  // ADD GOAL.
   const addGoal = async (goal) => {
     try {
       const response = await API.post("/goals", {
@@ -531,7 +578,9 @@ export function FinanceProvider({ children }) {
         color: goal.color || "",
       });
 
-      const savedGoal = normalizeDatabaseGoal(response.data.goal);
+      const savedGoal = normalizeDatabaseGoal(
+        response.data.goal
+      );
 
       setGoals((previous) => [
         ...previous,
@@ -544,14 +593,14 @@ export function FinanceProvider({ children }) {
 
       window.alert(
         error.response?.data?.message ||
-        "Could not save goal. Check your backend server."
+          "Could not save goal. Check your backend."
       );
 
       return null;
     }
   };
 
-  // UPDATE GOAL IN SQLITE
+  // UPDATE GOAL.
   const updateGoal = async (id, updatedGoal) => {
     try {
       const currentGoal = goals.find(
@@ -573,11 +622,15 @@ export function FinanceProvider({ children }) {
         color: mergedGoal.color || "",
       });
 
-      const savedGoal = normalizeDatabaseGoal(response.data.goal);
+      const savedGoal = normalizeDatabaseGoal(
+        response.data.goal
+      );
 
       setGoals((previous) =>
         previous.map((goal) =>
-          String(goal.id) === String(id) ? savedGoal : goal
+          String(goal.id) === String(id)
+            ? savedGoal
+            : goal
         )
       );
 
@@ -587,20 +640,22 @@ export function FinanceProvider({ children }) {
 
       window.alert(
         error.response?.data?.message ||
-        "Could not update goal. Check your backend server."
+          "Could not update goal. Check your backend."
       );
 
       return false;
     }
   };
 
-  // DELETE GOAL FROM SQLITE
+  // DELETE GOAL.
   const deleteGoal = async (id) => {
     try {
       await API.delete(`/goals/${id}`);
 
       setGoals((previous) =>
-        previous.filter((goal) => String(goal.id) !== String(id))
+        previous.filter(
+          (goal) => String(goal.id) !== String(id)
+        )
       );
 
       return true;
@@ -609,21 +664,27 @@ export function FinanceProvider({ children }) {
 
       window.alert(
         error.response?.data?.message ||
-        "Could not delete goal."
+          "Could not delete goal."
       );
 
       return false;
     }
   };
 
-  // FINANCIAL TOTALS
+  // FINANCIAL TOTALS.
   const totalIncome = transactions
     .filter((item) => item.type === "income")
-    .reduce((total, item) => total + Number(item.amount || 0), 0);
+    .reduce(
+      (total, item) => total + Number(item.amount || 0),
+      0
+    );
 
   const totalExpenses = transactions
     .filter((item) => item.type === "expense")
-    .reduce((total, item) => total + Number(item.amount || 0), 0);
+    .reduce(
+      (total, item) => total + Number(item.amount || 0),
+      0
+    );
 
   const balance = totalIncome - totalExpenses;
 
@@ -665,7 +726,9 @@ export function useFinance() {
   const context = useContext(FinanceContext);
 
   if (!context) {
-    throw new Error("useFinance must be used inside FinanceProvider");
+    throw new Error(
+      "useFinance must be used inside FinanceProvider"
+    );
   }
 
   return context;

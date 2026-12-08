@@ -14,13 +14,27 @@ const settingsRoutes = require("./routes/settings");
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-// Check JWT configuration
+// Verify JWT configuration
 if (!process.env.JWT_SECRET) {
   throw new Error("JWT_SECRET is missing from the .env file");
 }
+
+// Basic server protection
+app.disable("x-powered-by");
+
+// Restrict frontend access
+app.use(cors({
+  origin: "http://localhost:5173",
+  methods: ["GET", "POST", "PUT", "DELETE"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+}));
+
+// Limit incoming request sizes
+app.use(express.json({ limit: "10kb" }));
+app.use(express.urlencoded({
+  extended: true,
+  limit: "10kb",
+}));
 
 // Home route
 app.get("/", (req, res) => {
@@ -38,28 +52,6 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// Database check
-app.get("/api/database", (req, res) => {
-  try {
-    const tables = db.prepare(`
-      SELECT name FROM sqlite_master
-      WHERE type = 'table'
-      AND name NOT LIKE 'sqlite_%'
-    `).all();
-
-    res.json({
-      success: true,
-      message: "LifeLedger database connected",
-      tables: tables.map((table) => table.name),
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
-  }
-});
-
 // API routes
 app.use("/api/auth", authRoutes);
 app.use("/api/transactions", transactionRoutes);
@@ -67,6 +59,15 @@ app.use("/api/budgets", budgetRoutes);
 app.use("/api/goals", goalRoutes);
 app.use("/api/settings", settingsRoutes);
 
+// Handle unknown routes
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "API endpoint not found",
+  });
+});
+
+// Start server
 app.listen(PORT, () => {
   console.log(`LifeLedger backend running at http://localhost:${PORT}`);
   console.log("AUTHENTICATION ROUTES READY");

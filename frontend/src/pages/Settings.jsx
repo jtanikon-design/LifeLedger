@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useFinance } from "../context/FinanceContext";
+import { useAuth } from "../context/AuthContext";
 import API from "../services/api";
 
 import {
@@ -23,6 +24,7 @@ import {
   Moon,
   Sun,
   Smartphone,
+  LogOut,
 } from "lucide-react";
 
 const defaultProfile = {
@@ -53,6 +55,7 @@ const loadStoredData = (key, fallback) => {
 function Settings() {
   const navigate = useNavigate();
   const { currency, setCurrency } = useFinance();
+  const { logout, user } = useAuth();
 
   const [profile, setProfile] = useState(() =>
     loadStoredData("lifeledger-profile", defaultProfile)
@@ -122,6 +125,7 @@ function Settings() {
         }
       } catch (error) {
         console.error("Could not load settings from database:", error);
+
         if (!cancelled) {
           setSavedMessage(
             "Could not connect to database. Showing browser backup."
@@ -214,7 +218,6 @@ function Settings() {
       setProfile(updatedProfile);
       setPreferences(updatedPreferences);
 
-      // Keep browser backup
       localStorage.setItem(
         "lifeledger-profile",
         JSON.stringify(updatedProfile)
@@ -299,6 +302,26 @@ function Settings() {
     }
   };
 
+  // Log out the current commander
+  const handleLogout = () => {
+    const confirmed = window.confirm(
+      "Are you sure you want to log out of LifeLedger?"
+    );
+
+    if (!confirmed) return;
+
+    logout();
+
+    // Clear browser-side financial data backups
+    localStorage.removeItem("lifeledger-transactions");
+    localStorage.removeItem("lifeledger-budgets");
+    localStorage.removeItem("lifeledger-goals");
+    localStorage.removeItem("lifeledger-profile");
+    localStorage.removeItem("lifeledger-preferences");
+
+    navigate("/login", { replace: true });
+  };
+
   const Toggle = ({ checked, onChange }) => (
     <button
       type="button"
@@ -320,6 +343,7 @@ function Settings() {
           <div className="tek-brand-icon">
             <Zap size={24} />
           </div>
+
           <div>
             <h2>LIFELEDGER</h2>
             <span>TEK FINANCIAL SYSTEM</span>
@@ -329,7 +353,10 @@ function Settings() {
         <div className="tek-sidebar-label">COMMAND MENU</div>
 
         <nav className="tek-nav">
-          <button className="tek-nav-item" onClick={() => navigate("/")}>
+          <button
+            className="tek-nav-item"
+            onClick={() => navigate("/")}
+          >
             <LayoutDashboard size={18} />
             <span>Dashboard</span>
           </button>
@@ -390,17 +417,23 @@ function Settings() {
             <div className="tek-header-eyebrow">
               <ShieldCheck size={13} /> SYSTEM CONFIGURATION
             </div>
+
             <h1>Settings Center</h1>
           </div>
 
           <div className="tek-header-right">
             <span className="tek-live-indicator">SYSTEM ONLINE</span>
 
-            <button className="tek-icon-button" aria-label="Notifications">
+            <button
+              className="tek-icon-button"
+              aria-label="Notifications"
+            >
               <Bell size={19} />
             </button>
 
-            <div className="tek-user-avatar">S</div>
+            <div className="tek-user-avatar">
+              {(user?.name || "S").charAt(0).toUpperCase()}
+            </div>
           </div>
         </header>
 
@@ -454,6 +487,7 @@ function Settings() {
               </div>
 
               <label>DISPLAY NAME</label>
+
               <input
                 type="text"
                 value={profile.name}
@@ -464,6 +498,7 @@ function Settings() {
               />
 
               <label>EMAIL ADDRESS</label>
+
               <input
                 type="email"
                 value={profile.email}
@@ -502,6 +537,7 @@ function Settings() {
 
               <div className="tek-settings-info">
                 <Globe size={17} />
+
                 <span>
                   Your selected currency updates the financial
                   displays across LifeLedger. Existing amounts
@@ -665,6 +701,29 @@ function Settings() {
                   ● ALL SYSTEMS OPERATIONAL
                 </span>
               </div>
+            </div>
+
+            {/* COMMANDER SESSION AND LOGOUT */}
+            <div className="tek-settings-panel">
+              <div className="tek-settings-panel-heading">
+                <span className="tek-settings-panel-icon">
+                  <ShieldCheck size={19} />
+                </span>
+
+                <div>
+                  <h2>Commander Session</h2>
+                  <p>{user?.name || "Logged-in Commander"}</p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="tek-settings-logout"
+                onClick={handleLogout}
+              >
+                <LogOut size={17} />
+                LOG OUT OF LIFELEDGER
+              </button>
             </div>
           </div>
         </section>
