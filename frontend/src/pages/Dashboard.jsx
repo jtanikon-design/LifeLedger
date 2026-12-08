@@ -76,20 +76,42 @@ function useScrollReveal() {
 function StatCard({ item, formatCurrency }) {
   const Icon = item.icon;
 
+  const change = item.change;
+  const hasComparison = item.change !== undefined;
+  const hasPreviousData = hasComparison && change !== null;
+  const isIncome = item.color === "income";
+
+  const isPositive = isIncome
+    ? change >= 0
+    : change <= 0;
+
   return (
     <article className={`tek-stat-card ${item.color} scroll-reveal`}>
       <div className="tek-stat-top">
         <div className="tek-stat-icon">
           <Icon size={19} />
         </div>
-        <span className="tek-stat-change">LIVE</span>
+
+        {hasComparison && (
+          <span className="tek-stat-change">
+            {hasPreviousData
+              ? `${change > 0 ? "+" : ""}${change.toFixed(1)}%`
+              : "NO PREVIOUS DATA"}
+          </span>
+        )}
       </div>
 
       <span className="tek-stat-label">{item.title}</span>
+
       <h2>{formatCurrency(item.amount)}</h2>
+
       <span className="tek-stat-foot">
         <Activity size={12} />
-        RESOURCE MONITORING ACTIVE
+        {!hasComparison
+          ? "RESOURCE MONITORING ACTIVE"
+          : hasPreviousData
+            ? `${isPositive ? "IMPROVED" : "NEEDS ATTENTION"} VS LAST MONTH`
+            : "AWAITING PREVIOUS MONTH DATA"}
       </span>
     </article>
   );
@@ -137,7 +159,6 @@ function Dashboard() {
 
   const {
     transactions = [],
-    totalExpenses = 0,
     balance = 0,
     formatCurrency,
   } = useFinance();
@@ -151,6 +172,7 @@ function Dashboard() {
     const currentYear = now.getFullYear();
     const currentMonthIndex = now.getMonth();
 
+    // CURRENT MONTH TRANSACTIONS
     const monthlyTransactions = safeTransactions.filter((transaction) => {
       const date = parseTransactionDate(transaction.date);
 
@@ -161,22 +183,92 @@ function Dashboard() {
       );
     });
 
+    // MONTHLY INCOME
     const monthlyIncome = monthlyTransactions
       .filter((transaction) =>
         String(transaction.type || "").toLowerCase() === "income"
       )
-      .reduce((total, transaction) => total + (Number(transaction.amount) || 0), 0);
+      .reduce(
+        (total, transaction) =>
+          total + (Number(transaction.amount) || 0),
+        0
+      );
 
+    // MONTHLY EXPENSES
     const monthlyExpenses = monthlyTransactions
       .filter((transaction) =>
         String(transaction.type || "").toLowerCase() === "expense"
       )
-      .reduce((total, transaction) => total + (Number(transaction.amount) || 0), 0);
+      .reduce(
+        (total, transaction) =>
+          total + (Number(transaction.amount) || 0),
+        0
+      );
 
+    // PREVIOUS MONTH COMPARISON
+    const previousMonthDate = new Date(
+      currentYear,
+      currentMonthIndex - 1,
+      1
+    );
+
+    const previousMonthTransactions = safeTransactions.filter((transaction) => {
+      const date = parseTransactionDate(transaction.date);
+
+      return (
+        date &&
+        date.getFullYear() === previousMonthDate.getFullYear() &&
+        date.getMonth() === previousMonthDate.getMonth()
+      );
+    });
+
+    const previousMonthIncome = previousMonthTransactions
+      .filter((transaction) =>
+        String(transaction.type || "").toLowerCase() === "income"
+      )
+      .reduce(
+        (total, transaction) =>
+          total + (Number(transaction.amount) || 0),
+        0
+      );
+
+    const previousMonthExpenses = previousMonthTransactions
+      .filter((transaction) =>
+        String(transaction.type || "").toLowerCase() === "expense"
+      )
+      .reduce(
+        (total, transaction) =>
+          total + (Number(transaction.amount) || 0),
+        0
+      );
+
+    const calculatePercentageChange = (current, previous) => {
+      if (previous === 0) {
+        return null;
+      }
+
+      return ((current - previous) / previous) * 100;
+    };
+
+    const incomeChange = calculatePercentageChange(
+      monthlyIncome,
+      previousMonthIncome
+    );
+
+    const expenseChange = calculatePercentageChange(
+      monthlyExpenses,
+      previousMonthExpenses
+    );
+
+    // LAST SEVEN DAYS CASH FLOW
     const weeklyCashFlow = [];
 
     for (let i = 6; i >= 0; i--) {
-      const day = new Date(currentYear, currentMonthIndex, now.getDate() - i);
+      const day = new Date(
+        currentYear,
+        currentMonthIndex,
+        now.getDate() - i
+      );
 
       const dayTransactions = safeTransactions.filter((transaction) => {
         const date = parseTransactionDate(transaction.date);
@@ -193,29 +285,44 @@ function Dashboard() {
         .filter((transaction) =>
           String(transaction.type || "").toLowerCase() === "income"
         )
-        .reduce((total, transaction) => total + (Number(transaction.amount) || 0), 0);
+        .reduce(
+          (total, transaction) =>
+            total + (Number(transaction.amount) || 0),
+          0
+        );
 
       const expense = dayTransactions
         .filter((transaction) =>
           String(transaction.type || "").toLowerCase() === "expense"
         )
-        .reduce((total, transaction) => total + (Number(transaction.amount) || 0), 0);
+        .reduce(
+          (total, transaction) =>
+            total + (Number(transaction.amount) || 0),
+          0
+        );
 
       weeklyCashFlow.push({
-        day: day.toLocaleDateString("en-IN", { weekday: "short" }),
+        day: day.toLocaleDateString("en-IN", {
+          weekday: "short",
+        }),
         income,
         expense,
       });
     }
 
+    // MONTHLY SPENDING BY CATEGORY
     const categoryTotals = {};
 
-    safeTransactions.forEach((transaction) => {
-      if (String(transaction.type || "").toLowerCase() !== "expense") return;
+    monthlyTransactions.forEach((transaction) => {
+      if (String(transaction.type || "").toLowerCase() !== "expense") {
+        return;
+      }
 
       const category = transaction.category || "Uncategorized";
+
       categoryTotals[category] =
-        (categoryTotals[category] || 0) + (Number(transaction.amount) || 0);
+        (categoryTotals[category] || 0) +
+        (Number(transaction.amount) || 0);
     });
 
     const spending = Object.entries(categoryTotals)
@@ -226,10 +333,22 @@ function Dashboard() {
       }))
       .sort((a, b) => b.value - a.value);
 
+    // SPENDING INTELLIGENCE
+    const topSpendingCategory = spending[0] || null;
+
+    const topCategoryPercentage =
+      topSpendingCategory && monthlyExpenses > 0
+        ? (topSpendingCategory.value / monthlyExpenses) * 100
+        : 0;
+
+    const topThreeCategories = spending.slice(0, 3);
+
+    // RECENT TRANSACTIONS
     const recentTransactions = [...safeTransactions]
       .sort((a, b) => {
         const dateA = parseTransactionDate(a.date)?.getTime() || 0;
         const dateB = parseTransactionDate(b.date)?.getTime() || 0;
+
         return dateB - dateA;
       })
       .slice(0, 5);
@@ -237,22 +356,32 @@ function Dashboard() {
     return {
       monthlyIncome,
       monthlyExpenses,
+      previousMonthIncome,
+      previousMonthExpenses,
+      incomeChange,
+      expenseChange,
       weeklyCashFlow,
       spending,
+      topSpendingCategory,
+      topCategoryPercentage,
+      topThreeCategories,
       recentTransactions,
     };
   }, [safeTransactions]);
 
+  // RESOURCE MONITOR CARDS
   const stats = [
     {
       title: "Monthly Income",
       amount: dashboardData.monthlyIncome,
+      change: dashboardData.incomeChange,
       icon: TrendingUp,
       color: "income",
     },
     {
       title: "Monthly Expenses",
       amount: dashboardData.monthlyExpenses,
+      change: dashboardData.expenseChange,
       icon: TrendingDown,
       color: "expense",
     },
@@ -275,6 +404,7 @@ function Dashboard() {
           <div className="brand-symbol">
             <Wallet size={21} />
           </div>
+
           <span>
             LifeLedger<span className="brand-dot">.</span>
           </span>
@@ -348,6 +478,7 @@ function Dashboard() {
             <span className="header-eyebrow">
               SURVIVOR FINANCIAL SYSTEM
             </span>
+
             <h1>Command Center</h1>
           </div>
 
@@ -369,6 +500,7 @@ function Dashboard() {
           </div>
         </header>
 
+        {/* ENERGY CORE */}
         <section className="tek-energy-core scroll-reveal">
           <div className="tek-core-grid" />
 
@@ -424,12 +556,14 @@ function Dashboard() {
           <div className="tek-core-corner bottom-right" />
         </section>
 
+        {/* RESOURCE MONITOR */}
         <section className="tek-resource-section scroll-reveal">
           <div className="tek-section-heading">
             <div>
               <span className="tek-section-label">
                 SYSTEM TELEMETRY
               </span>
+
               <h3>Resource Monitor</h3>
             </div>
 
@@ -450,6 +584,7 @@ function Dashboard() {
           </div>
         </section>
 
+        {/* CASH FLOW AND SPENDING BREAKDOWN */}
         <section className="premium-charts tek-charts scroll-reveal">
           <article className="premium-panel tek-panel cashflow-panel">
             <div className="premium-panel-heading">
@@ -457,7 +592,9 @@ function Dashboard() {
                 <span className="tek-section-label">
                   RESOURCE MONITOR
                 </span>
+
                 <h3>Cash flow</h3>
+
                 <p>Income vs expenses over the last 7 days</p>
               </div>
 
@@ -492,8 +629,17 @@ function Dashboard() {
                       x2="0"
                       y2="1"
                     >
-                      <stop offset="0%" stopColor="#56e6df" stopOpacity={0.32} />
-                      <stop offset="95%" stopColor="#56e6df" stopOpacity={0} />
+                      <stop
+                        offset="0%"
+                        stopColor="#56e6df"
+                        stopOpacity={0.32}
+                      />
+
+                      <stop
+                        offset="95%"
+                        stopColor="#56e6df"
+                        stopOpacity={0}
+                      />
                     </linearGradient>
 
                     <linearGradient
@@ -503,12 +649,25 @@ function Dashboard() {
                       x2="0"
                       y2="1"
                     >
-                      <stop offset="0%" stopColor="#d7b878" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#d7b878" stopOpacity={0} />
+                      <stop
+                        offset="0%"
+                        stopColor="#d7b878"
+                        stopOpacity={0.25}
+                      />
+
+                      <stop
+                        offset="95%"
+                        stopColor="#d7b878"
+                        stopOpacity={0}
+                      />
                     </linearGradient>
                   </defs>
 
-                  <CartesianGrid stroke="#244247" strokeDasharray="4 5" vertical={false} />
+                  <CartesianGrid
+                    stroke="#244247"
+                    strokeDasharray="4 5"
+                    vertical={false}
+                  />
 
                   <XAxis
                     dataKey="day"
@@ -561,11 +720,17 @@ function Dashboard() {
                 <span className="tek-section-label">
                   RESOURCE ALLOCATION
                 </span>
+
                 <h3>Spending breakdown</h3>
+
                 <p>Where your money goes</p>
               </div>
 
-              <button className="more-button" aria-label="More spending options" type="button">
+              <button
+                className="more-button"
+                aria-label="More spending options"
+                type="button"
+              >
                 <MoreHorizontal />
               </button>
             </div>
@@ -604,7 +769,10 @@ function Dashboard() {
 
               <div className="donut-center">
                 <span>TOTAL SPENT</span>
-                <strong>{formatCurrency(totalExpenses)}</strong>
+
+                <strong>
+                  {formatCurrency(dashboardData.monthlyExpenses)}
+                </strong>
               </div>
             </div>
 
@@ -627,13 +795,97 @@ function Dashboard() {
           </article>
         </section>
 
+        {/* SPENDING INTELLIGENCE */}
+        <section className="premium-panel tek-panel scroll-reveal">
+          <div className="premium-panel-heading">
+            <div>
+              <span className="tek-section-label">
+                TEK FINANCIAL INTELLIGENCE
+              </span>
+
+              <h3>Spending Intelligence</h3>
+
+              <p>
+                Automated analysis of your monthly spending patterns
+              </p>
+            </div>
+
+            <Sparkles size={22} color="#65E8B5" />
+          </div>
+
+          {dashboardData.topSpendingCategory ? (
+            <>
+              <div
+                style={{
+                  padding: "20px",
+                  marginBottom: "22px",
+                  border: "1px solid rgba(101, 232, 181, 0.25)",
+                  borderRadius: "12px",
+                  background: "rgba(101, 232, 181, 0.06)",
+                }}
+              >
+                <span className="tek-section-label">
+                  HIGHEST SPENDING CATEGORY
+                </span>
+
+                <h2 style={{ margin: "12px 0 5px" }}>
+                  {dashboardData.topSpendingCategory.name}
+                </h2>
+
+                <h3 style={{ color: "#65E8B5", margin: 0 }}>
+                  {formatCurrency(
+                    dashboardData.topSpendingCategory.value
+                  )}
+                </h3>
+
+                <p>
+                  {dashboardData.topCategoryPercentage.toFixed(1)}% of your
+                  monthly expenses
+                </p>
+              </div>
+
+              <span className="tek-section-label">
+                TOP SPENDING CATEGORIES
+              </span>
+
+              <div className="spending-legend">
+                {dashboardData.topThreeCategories.map((item) => {
+                  const percentage =
+                    dashboardData.monthlyExpenses > 0
+                      ? (item.value / dashboardData.monthlyExpenses) * 100
+                      : 0;
+
+                  return (
+                    <div key={item.name}>
+                      <span>
+                        <i style={{ background: item.color }} />
+                        {item.name} ({percentage.toFixed(1)}%)
+                      </span>
+
+                      <strong>{formatCurrency(item.value)}</strong>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <p>
+              No spending insights available yet. Add an expense to
+              activate TEK Intelligence.
+            </p>
+          )}
+        </section>
+
+        {/* TRANSACTION INVENTORY */}
         <section className="premium-panel tek-panel recent-panel scroll-reveal">
           <div className="premium-panel-heading">
             <div>
               <span className="tek-section-label">
                 ACTIVITY DATABASE
               </span>
+
               <h3>Transaction inventory</h3>
+
               <p>Your latest financial activity</p>
             </div>
 
@@ -648,7 +900,9 @@ function Dashboard() {
 
           <div className="tek-database-bar">
             <Database size={15} />
+
             <span>FINANCIAL RECORDS</span>
+
             <span className="tek-record-count">
               {safeTransactions.length} RECORDS
             </span>
@@ -664,15 +918,21 @@ function Dashboard() {
                 />
               ))
             ) : (
-              <p>No transactions recorded yet. Add your first transaction to get started.</p>
+              <p>
+                No transactions recorded yet. Add your first transaction
+                to get started.
+              </p>
             )}
           </div>
         </section>
 
+        {/* FOOTER */}
         <footer className="premium-footer tek-footer scroll-reveal">
           <span>LifeLedger © {new Date().getFullYear()}</span>
+
           <span>
-            TEK FINANCIAL SYSTEM <span className="tek-footer-dot">✦</span>
+            TEK FINANCIAL SYSTEM{" "}
+            <span className="tek-footer-dot">✦</span>
           </span>
         </footer>
       </main>
