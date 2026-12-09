@@ -77,6 +77,26 @@ db.exec(`
   );
 `);
 
+// FINANCIAL HEALTH HISTORY TABLE
+db.exec(`
+  CREATE TABLE IF NOT EXISTS financial_health_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    month TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    savings_score INTEGER NOT NULL,
+    cash_flow_score INTEGER NOT NULL,
+    budget_score INTEGER NOT NULL,
+    discipline_score INTEGER NOT NULL,
+    monthly_income REAL DEFAULT 0,
+    monthly_expenses REAL DEFAULT 0,
+    savings_rate REAL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, month)
+  );
+`);
+
 
 // ATOMIC USER OWNERSHIP MIGRATIONS
 const migrateOwnership = db.transaction(() => {
@@ -130,6 +150,9 @@ const migrateOwnership = db.transaction(() => {
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_preferences_user_id
     ON preferences(user_id);
+
+    CREATE INDEX IF NOT EXISTS idx_financial_health_history_user_id
+    ON financial_health_history(user_id);
   `);
 });
 

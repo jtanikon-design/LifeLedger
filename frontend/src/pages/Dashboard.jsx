@@ -9,11 +9,22 @@ import {
 } from "lucide-react";
 
 import {
-  ResponsiveContainer, AreaChart, Area, XAxis, YAxis,
-  Tooltip, CartesianGrid, PieChart, Pie, Cell,
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  PieChart,
+  Pie,
+  Cell,
+  LineChart,
+  Line,
 } from "recharts";
 
 import { useFinance } from "../context/FinanceContext";
+import API from "../services/api";
 
 const currentMonth = new Intl.DateTimeFormat("en-IN", {
   month: "long",
@@ -166,6 +177,8 @@ function Dashboard() {
   const navigate = useNavigate();
 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [financialHealthHistory, setFinancialHealthHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
 
   useScrollReveal();
 
@@ -185,83 +198,85 @@ function Dashboard() {
     : [];
 
   // SMART BUDGET ALERT CALCULATIONS
-  const budgetAlerts = safeBudgets.map((budget) => {
-    const budgetCategory = String(
-      budget.category || "Overall"
-    ).toLowerCase().trim();
+  const budgetAlerts = useMemo(() => {
+    return safeBudgets.map((budget) => {
+      const budgetCategory = String(
+        budget.category || "Overall"
+      ).toLowerCase().trim();
 
-    const now = new Date();
+      const now = new Date();
 
-    const isOverall =
-      budgetCategory === "overall" ||
-      budgetCategory === "custom";
+      const isOverall =
+        budgetCategory === "overall" ||
+        budgetCategory === "custom";
 
-    const spent = safeTransactions
-      .filter((transaction) => {
-        const date = parseTransactionDate(transaction.date);
+      const spent = safeTransactions
+        .filter((transaction) => {
+          const date = parseTransactionDate(transaction.date);
 
-        const transactionCategory = String(
-          transaction.category || ""
-        ).toLowerCase().trim();
+          const transactionCategory = String(
+            transaction.category || ""
+          ).toLowerCase().trim();
 
-        const isCurrentMonth =
-          date &&
-          date.getFullYear() === now.getFullYear() &&
-          date.getMonth() === now.getMonth();
+          const isCurrentMonth =
+            date &&
+            date.getFullYear() === now.getFullYear() &&
+            date.getMonth() === now.getMonth();
 
-        const matchesCategory =
-          budgetCategory === transactionCategory ||
-          (categoryAliases[budgetCategory] || []).includes(
-            transactionCategory
+          const matchesCategory =
+            budgetCategory === transactionCategory ||
+            (categoryAliases[budgetCategory] || []).includes(
+              transactionCategory
+            );
+
+          return (
+            String(transaction.type || "").toLowerCase() === "expense" &&
+            isCurrentMonth &&
+            (isOverall || matchesCategory)
           );
-
-        return (
-          String(transaction.type || "").toLowerCase() === "expense" &&
-          isCurrentMonth &&
-          (isOverall || matchesCategory)
+        })
+        .reduce(
+          (total, transaction) =>
+            total + (Number(transaction.amount) || 0),
+          0
         );
-      })
-      .reduce(
-        (total, transaction) =>
-          total + (Number(transaction.amount) || 0),
-        0
-      );
 
-    const limit = Number(budget.limit) || 0;
+      const limit = Number(budget.limit) || 0;
 
-    const percentage = limit > 0
-      ? (spent / limit) * 100
-      : 0;
+      const percentage = limit > 0
+        ? (spent / limit) * 100
+        : 0;
 
-    let status = "safe";
+      let status = "safe";
 
-    if (percentage > 100) {
-      status = "danger";
-    } else if (percentage >= 80) {
-      status = "warning";
-    }
+      if (percentage > 100) {
+        status = "danger";
+      } else if (percentage >= 80) {
+        status = "warning";
+      }
 
-    return {
-      id: budget.id,
-      name: budget.name,
-      category: budget.category,
-      spent,
-      limit,
-      percentage,
-      status,
-    };
-  });
+      return {
+        id: budget.id,
+        name: budget.name,
+        category: budget.category,
+        spent,
+        limit,
+        percentage,
+        status,
+      };
+    });
+  }, [safeBudgets, safeTransactions]);
 
   const activeBudgetAlerts = budgetAlerts.filter(
     (budget) => budget.status !== "safe"
   );
 
+  // DASHBOARD CALCULATIONS
   const dashboardData = useMemo(() => {
     const now = new Date();
     const currentYear = now.getFullYear();
     const currentMonthIndex = now.getMonth();
 
-    // CURRENT MONTH TRANSACTIONS
     const monthlyTransactions = safeTransactions.filter((transaction) => {
       const date = parseTransactionDate(transaction.date);
 
@@ -272,7 +287,6 @@ function Dashboard() {
       );
     });
 
-    // MONTHLY INCOME
     const monthlyIncome = monthlyTransactions
       .filter((transaction) =>
         String(transaction.type || "").toLowerCase() === "income"
@@ -283,7 +297,6 @@ function Dashboard() {
         0
       );
 
-    // MONTHLY EXPENSES
     const monthlyExpenses = monthlyTransactions
       .filter((transaction) =>
         String(transaction.type || "").toLowerCase() === "expense"
@@ -332,10 +345,7 @@ function Dashboard() {
       );
 
     const calculatePercentageChange = (current, previous) => {
-      if (previous === 0) {
-        return null;
-      }
-
+      if (previous === 0) return null;
       return ((current - previous) / previous) * 100;
     };
 
@@ -421,28 +431,30 @@ function Dashboard() {
         color: categoryColors[index % categoryColors.length],
       }))
       .sort((a, b) => b.value - a.value);
+
     // TEK FINANCIAL HEALTH INTELLIGENCE
-const netCashFlow = monthlyIncome - monthlyExpenses;
+    const netCashFlow = monthlyIncome - monthlyExpenses;
 
-const savingsRate = monthlyIncome > 0
-  ? (netCashFlow / monthlyIncome) * 100
-  : null;
+    const savingsRate = monthlyIncome > 0
+      ? (netCashFlow / monthlyIncome) * 100
+      : null;
 
-let financialInsight = "";
+    let financialInsight = "";
 
-if (monthlyIncome === 0 && monthlyExpenses === 0) {
-  financialInsight = "Add transactions to activate financial health analysis.";
-} else if (monthlyIncome === 0) {
-  financialInsight = "You have expenses but no recorded income this month. Review your cash flow.";
-} else if (netCashFlow < 0) {
-  financialInsight = "Your expenses exceed your income. Consider reducing non-essential spending.";
-} else if (savingsRate < 20) {
-  financialInsight = "Your savings rate is below 20%. Look for opportunities to reduce spending.";
-} else if (savingsRate < 40) {
-  financialInsight = "Good progress! You're saving a healthy portion of your monthly income.";
-} else {
-  financialInsight = "Excellent financial discipline! You're maintaining a strong savings rate.";
-}
+    if (monthlyIncome === 0 && monthlyExpenses === 0) {
+      financialInsight = "Add transactions to activate financial health analysis.";
+    } else if (monthlyIncome === 0) {
+      financialInsight = "You have expenses but no recorded income this month. Review your cash flow.";
+    } else if (netCashFlow < 0) {
+      financialInsight = "Your expenses exceed your income. Consider reducing non-essential spending.";
+    } else if (savingsRate < 20) {
+      financialInsight = "Your savings rate is below 20%. Look for opportunities to reduce spending.";
+    } else if (savingsRate < 40) {
+      financialInsight = "Good progress! You're saving a healthy portion of your monthly income.";
+    } else {
+      financialInsight = "Excellent financial discipline! You're maintaining a strong savings rate.";
+    }
+
     // SPENDING INTELLIGENCE
     const topSpendingCategory = spending[0] || null;
 
@@ -453,90 +465,87 @@ if (monthlyIncome === 0 && monthlyExpenses === 0) {
 
     const topThreeCategories = spending.slice(0, 3);
 
-// TEK FINANCIAL HEALTH SCORE
+    // TEK FINANCIAL HEALTH SCORE
+    const savingsScore =
+      savingsRate === null
+        ? 0
+        : savingsRate >= 40
+          ? 40
+          : savingsRate >= 30
+            ? 35
+            : savingsRate >= 20
+              ? 30
+              : savingsRate >= 10
+                ? 20
+                : savingsRate > 0
+                  ? 10
+                  : 0;
 
-const savingsScore =
-  savingsRate === null
-    ? 0
-    : savingsRate >= 40
-    ? 40
-    : savingsRate >= 30
-    ? 35
-    : savingsRate >= 20
-    ? 30
-    : savingsRate >= 10
-    ? 20
-    : savingsRate > 0
-    ? 10
-    : 0;
+    const cashFlowScore =
+      monthlyIncome <= 0
+        ? 0
+        : netCashFlow >= 0
+          ? 25
+          : 0;
 
-const cashFlowScore =
-  monthlyIncome <= 0
-    ? 0
-    : netCashFlow >= 0
-    ? 25
-    : 0;
+    const scoredBudgets = budgetAlerts.filter(
+      (budget) => budget.limit > 0
+    );
 
-const scoredBudgets = budgetAlerts.filter(
-  (budget) => budget.limit > 0
-);
+    const budgetScore =
+      scoredBudgets.length === 0
+        ? 0
+        : Math.round(
+            scoredBudgets.reduce((total, budget) => {
+              const percentage = budget.percentage;
 
+              let score;
 
-const budgetScore =
-  scoredBudgets.length === 0
-    ? 0
-    : Math.round(
-        scoredBudgets.reduce((total, budget) => {
-          const percentage = budget.percentage;
+              if (percentage <= 80) {
+                score = 25;
+              } else if (percentage <= 100) {
+                score = 25 - ((percentage - 80) / 20) * 10;
+              } else if (percentage <= 120) {
+                score = 15 - ((percentage - 100) / 20) * 15;
+              } else {
+                score = 0;
+              }
 
-          let score;
+              return total + score;
+            }, 0) / scoredBudgets.length
+          );
 
-          if (percentage <= 80) {
-            score = 25;
-          } else if (percentage <= 100) {
-            score = 25 - ((percentage - 80) / 20) * 10;
-          } else if (percentage <= 120) {
-            score = 15 - ((percentage - 100) / 20) * 15;
-          } else {
-            score = 0;
-          }
+    const spendingDisciplineScore =
+      monthlyIncome <= 0
+        ? 0
+        : monthlyExpenses / monthlyIncome <= 0.5
+          ? 10
+          : monthlyExpenses / monthlyIncome <= 0.7
+            ? 8
+            : monthlyExpenses / monthlyIncome <= 0.9
+              ? 5
+              : 0;
 
-          return total + score;
-        }, 0) / scoredBudgets.length
-      );
+    const hasFinancialData =
+      monthlyIncome > 0 && monthlyTransactions.length > 0;
 
+    const financialHealthScore = hasFinancialData
+      ? savingsScore +
+        cashFlowScore +
+        budgetScore +
+        spendingDisciplineScore
+      : null;
 
-const spendingDisciplineScore =
-  monthlyIncome <= 0
-    ? 0
-    : monthlyExpenses / monthlyIncome <= 0.5
-    ? 10
-    : monthlyExpenses / monthlyIncome <= 0.7
-    ? 8
-    : monthlyExpenses / monthlyIncome <= 0.9
-    ? 5
-    : 0;
-
-const hasFinancialData =
-  monthlyIncome > 0 && monthlyTransactions.length > 0;
-
-const financialHealthScore = hasFinancialData
-  ? savingsScore +
-    cashFlowScore +
-    budgetScore +
-    spendingDisciplineScore
-  : null;
-
-const financialHealthStatus =
-  financialHealthScore === null
-    ? "Insufficient Data"
-    : financialHealthScore >= 80
-    ? "Excellent"
-    : financialHealthScore >= 60
-    ? "Good"
-    : financialHealthScore >= 40
-    ? "Fair"
-    : "Needs Attention";
+    const financialHealthStatus =
+      financialHealthScore === null
+        ? "Insufficient Data"
+        : financialHealthScore >= 80
+          ? "Excellent"
+          : financialHealthScore >= 60
+            ? "Good"
+            : financialHealthScore >= 40
+              ? "Fair"
+              : "Needs Attention";
 
     // RECENT TRANSACTIONS
     const recentTransactions = [...safeTransactions]
@@ -571,7 +580,107 @@ const financialHealthStatus =
       budgetScore,
       spendingDisciplineScore,
     };
-  }, [safeTransactions]);
+  }, [safeTransactions, budgetAlerts]);
+
+  // LOAD TEK FINANCIAL HEALTH HISTORY
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadFinancialHealthHistory = async () => {
+      try {
+        const response = await API.get("/financial-health");
+
+        if (isMounted && response.data.success) {
+          setFinancialHealthHistory(
+            Array.isArray(response.data.history)
+              ? response.data.history
+              : []
+          );
+        }
+      } catch (error) {
+        console.error(
+          "Unable to load financial health history:",
+          error
+        );
+      } finally {
+        if (isMounted) {
+          setHistoryLoading(false);
+        }
+      }
+    };
+
+    loadFinancialHealthHistory();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // SAVE MONTHLY TEK FINANCIAL HEALTH SCORE
+  useEffect(() => {
+    if (dashboardData.financialHealthScore === null) {
+      return;
+    }
+
+    const now = new Date();
+
+    const month = `${now.getFullYear()}-${String(
+      now.getMonth() + 1
+    ).padStart(2, "0")}`;
+
+    const scoreData = {
+      month,
+      score: dashboardData.financialHealthScore,
+      savingsScore: dashboardData.savingsScore,
+      cashFlowScore: dashboardData.cashFlowScore,
+      budgetScore: dashboardData.budgetScore,
+      disciplineScore: dashboardData.spendingDisciplineScore,
+      monthlyIncome: dashboardData.monthlyIncome,
+      monthlyExpenses: dashboardData.monthlyExpenses,
+      savingsRate: dashboardData.savingsRate,
+    };
+
+    let isMounted = true;
+
+    API.post("/financial-health", scoreData)
+      .then((response) => {
+        if (isMounted && response.data.record) {
+          setFinancialHealthHistory((previous) => {
+            const updated = previous.filter(
+              (item) => item.month !== response.data.record.month
+            );
+
+            return [response.data.record, ...updated].sort(
+              (a, b) => b.month.localeCompare(a.month)
+            );
+          });
+        }
+      })
+      .catch((error) => {
+        console.error("Unable to save financial health score:", error);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [dashboardData]);
+
+  // PREPARE TEK SCORE HISTORY FOR CHART
+  const historyChartData = useMemo(() => {
+    return [...financialHealthHistory]
+      .reverse()
+      .map((item) => ({
+        month: new Date(
+          Number(item.month.slice(0, 4)),
+          Number(item.month.slice(5, 7)) - 1,
+          1
+        ).toLocaleDateString("en-IN", {
+          month: "short",
+          year: "2-digit",
+        }),
+        score: item.score,
+      }));
+  }, [financialHealthHistory]);
 
   // RESOURCE MONITOR CARDS
   const stats = [
@@ -929,44 +1038,14 @@ const financialHealthStatus =
                   margin={{ top: 10, right: 8, left: 0, bottom: 0 }}
                 >
                   <defs>
-                    <linearGradient
-                      id="incomeGradient"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#56e6df"
-                        stopOpacity={0.32}
-                      />
-
-                      <stop
-                        offset="95%"
-                        stopColor="#56e6df"
-                        stopOpacity={0}
-                      />
+                    <linearGradient id="incomeGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#56e6df" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#56e6df" stopOpacity={0} />
                     </linearGradient>
 
-                    <linearGradient
-                      id="expenseGradient"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#d7b878"
-                        stopOpacity={0.25}
-                      />
-
-                      <stop
-                        offset="95%"
-                        stopColor="#d7b878"
-                        stopOpacity={0}
-                      />
+                    <linearGradient id="expenseGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#d7b878" stopOpacity={0.25} />
+                      <stop offset="95%" stopColor="#d7b878" stopOpacity={0} />
                     </linearGradient>
                   </defs>
 
@@ -1102,269 +1181,352 @@ const financialHealthStatus =
           </article>
         </section>
 
-        
-{/* SPENDING INTELLIGENCE */}
-<section className="premium-panel tek-panel scroll-reveal">
-  <div className="premium-panel-heading">
-    <div>
-      <span className="tek-section-label">
-        TEK FINANCIAL INTELLIGENCE
-      </span>
-
-      
-
-      <p>
-        Automated analysis of your financial activity and spending patterns
-      </p>
-    </div>
-    
-<div
-  style={{
-    marginTop: "22px",
-    marginBottom: "22px",
-    padding: "22px",
-    borderRadius: "14px",
-    border: "1px solid rgba(101, 232, 181, 0.3)",
-    background: "linear-gradient(135deg, rgba(101, 232, 181, 0.09), rgba(30, 80, 100, 0.12))",
-  }}
->
-  <div
-    style={{
-      display: "flex",
-      justifyContent: "space-between",
-      alignItems: "center",
-      gap: "16px",
-      flexWrap: "wrap",
-    }}
-  >
-    <div>
-      <span className="tek-section-label">
-        TEK FINANCIAL HEALTH INDEX
-      </span>
-
-      <h2
-        style={{
-          fontSize: "38px",
-          margin: "8px 0",
-          color: "#65E8B5",
-        }}
-      >
-        {dashboardData.financialHealthScore === null
-          ? "--"
-          : dashboardData.financialHealthScore}
-        <span style={{ fontSize: "16px", color: "#AAB6C5" }}>
-          /100
-        </span>
-      </h2>
-
-      <strong>
-        {dashboardData.financialHealthStatus}
-      </strong>
-    </div>
-
-    <ShieldCheck size={46} color="#65E8B5" />
-  </div>
-
-  <div
-    style={{
-      height: "10px",
-      marginTop: "18px",
-      overflow: "hidden",
-      borderRadius: "20px",
-      background: "rgba(255,255,255,0.1)",
-    }}
-  >
-    <div
-      style={{
-        height: "100%",
-        width: `${dashboardData.financialHealthScore ?? 0}%`,
-        borderRadius: "20px",
-        background: "linear-gradient(90deg, #36B98A, #65E8B5)",
-        transition: "width 0.5s ease",
-      }}
-    />
-  </div>
-
-  <p style={{ fontSize: "12px", marginTop: "12px" }}>
-    Your financial performance is evaluated across four key indicators.
-  </p>
-
-  <div
-    style={{
-      display: "grid",
-      gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-      gap: "12px",
-      marginTop: "18px",
-    }}
-  >
-    {[
-      ["Savings", dashboardData.savingsScore, 40],
-      ["Cash Flow", dashboardData.cashFlowScore, 25],
-      ["Budget Control", dashboardData.budgetScore, 25],
-      ["Spending Discipline", dashboardData.spendingDisciplineScore, 10],
-    ].map(([label, score, maximum]) => (
-      <div
-        key={label}
-        style={{
-          padding: "12px",
-          borderRadius: "9px",
-          background: "rgba(0,0,0,0.16)",
-        }}
-      >
-        <span className="tek-section-label">{label}</span>
-        <h3 style={{ margin: "8px 0 0", color: "#65E8B5" }}>
-          {score}
-          <span style={{ fontSize: "12px", color: "#AAB6C5" }}>
-            /{maximum}
-          </span>
-        </h3>
-      </div>
-    ))}
-  </div>
-</div>
-
-    <Sparkles size={22} color="#65E8B5" />
-  </div>
-<h3>Financial Health Analysis</h3>
-  {/* FINANCIAL HEALTH METRICS */}
-  <div
-    style={{
-      display: "grid",
-      gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-      gap: "14px",
-      marginBottom: "22px",
-    }}
-  >
-    <div
-      style={{
-        padding: "18px",
-        borderRadius: "12px",
-        background: "rgba(101, 232, 181, 0.06)",
-        border: "1px solid rgba(101, 232, 181, 0.2)",
-      }}
-    >
-      <span className="tek-section-label">NET CASH FLOW</span>
-
-      <h2
-        style={{
-          color: dashboardData.netCashFlow >= 0 ? "#65E8B5" : "#FF7777",
-          margin: "12px 0 0",
-        }}
-      >
-        {formatCurrency(dashboardData.netCashFlow)}
-      </h2>
-    </div>
-
-    <div
-      style={{
-        padding: "18px",
-        borderRadius: "12px",
-        background: "rgba(101, 232, 181, 0.06)",
-        border: "1px solid rgba(101, 232, 181, 0.2)",
-      }}
-    >
-      <span className="tek-section-label">SAVINGS RATE</span>
-
-      <h2
-        style={{
-          color:
-            dashboardData.savingsRate === null
-              ? "#AAB6C5"
-              : dashboardData.savingsRate >= 20
-              ? "#65E8B5"
-              : "#FFB86B",
-          margin: "12px 0 0",
-        }}
-      >
-        {dashboardData.savingsRate === null
-          ? "N/A"
-          : `${dashboardData.savingsRate.toFixed(1)}%`}
-      </h2>
-    </div>
-  </div>
-
-  {/* TEK RECOMMENDATION */}
-  <div
-    style={{
-      padding: "20px",
-      marginBottom: "22px",
-      border: "1px solid rgba(101, 232, 181, 0.25)",
-      borderRadius: "12px",
-      background: "rgba(101, 232, 181, 0.06)",
-    }}
-  >
-    <span className="tek-section-label">
-      <Sparkles size={13} style={{ display: "inline", marginRight: "6px" }} />
-      TEK FINANCIAL RECOMMENDATION
-    </span>
-
-    <p style={{ marginBottom: 0, lineHeight: 1.7 }}>
-      {dashboardData.financialInsight}
-    </p>
-  </div>
-
-  {/* SPENDING INTELLIGENCE */}
-  {dashboardData.topSpendingCategory ? (
-    <>
-      <div
-        style={{
-          padding: "20px",
-          marginBottom: "22px",
-          border: "1px solid rgba(101, 232, 181, 0.25)",
-          borderRadius: "12px",
-          background: "rgba(101, 232, 181, 0.06)",
-        }}
-      >
-        <span className="tek-section-label">
-          HIGHEST SPENDING CATEGORY
-        </span>
-
-        <h2 style={{ margin: "12px 0 5px" }}>
-          {dashboardData.topSpendingCategory.name}
-        </h2>
-
-        <h3 style={{ color: "#65E8B5", margin: 0 }}>
-          {formatCurrency(dashboardData.topSpendingCategory.value)}
-        </h3>
-
-        <p>
-          {dashboardData.topCategoryPercentage.toFixed(1)}% of your
-          monthly expenses
-        </p>
-      </div>
-
-      <span className="tek-section-label">
-        TOP SPENDING CATEGORIES
-      </span>
-
-      <div className="spending-legend">
-        {dashboardData.topThreeCategories.map((item) => {
-          const percentage =
-            dashboardData.monthlyExpenses > 0
-              ? (item.value / dashboardData.monthlyExpenses) * 100
-              : 0;
-
-          return (
-            <div key={item.name}>
-              <span>
-                <i style={{ background: item.color }} />
-                {item.name} ({percentage.toFixed(1)}%)
+        {/* SPENDING INTELLIGENCE */}
+        <section className="premium-panel tek-panel scroll-reveal">
+          <div className="premium-panel-heading">
+            <div>
+              <span className="tek-section-label">
+                TEK FINANCIAL INTELLIGENCE
               </span>
 
-              <strong>{formatCurrency(item.value)}</strong>
+              <p>
+                Automated analysis of your financial activity and spending patterns
+              </p>
             </div>
-          );
-        })}
-      </div>
-    </>
-  ) : (
-    <p>
-      No spending insights available yet. Add an expense to
-      activate spending analysis.
-    </p>
-  )}
-</section>
 
+            <Sparkles size={22} color="#65E8B5" />
+          </div>
+
+          {/* FINANCIAL HEALTH SCORE */}
+          <div
+            style={{
+              marginTop: "22px",
+              marginBottom: "22px",
+              padding: "22px",
+              borderRadius: "14px",
+              border: "1px solid rgba(101, 232, 181, 0.3)",
+              background: "linear-gradient(135deg, rgba(101, 232, 181, 0.09), rgba(30, 80, 100, 0.12))",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "16px",
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <span className="tek-section-label">
+                  TEK FINANCIAL HEALTH INDEX
+                </span>
+
+                <h2
+                  style={{
+                    fontSize: "38px",
+                    margin: "8px 0",
+                    color: "#65E8B5",
+                  }}
+                >
+                  {dashboardData.financialHealthScore === null
+                    ? "--"
+                    : dashboardData.financialHealthScore}
+                  <span style={{ fontSize: "16px", color: "#AAB6C5" }}>
+                    /100
+                  </span>
+                </h2>
+
+                <strong>{dashboardData.financialHealthStatus}</strong>
+              </div>
+
+              <ShieldCheck size={46} color="#65E8B5" />
+            </div>
+
+            <div
+              style={{
+                height: "10px",
+                marginTop: "18px",
+                overflow: "hidden",
+                borderRadius: "20px",
+                background: "rgba(255,255,255,0.1)",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${dashboardData.financialHealthScore ?? 0}%`,
+                  borderRadius: "20px",
+                  background: "linear-gradient(90deg, #36B98A, #65E8B5)",
+                  transition: "width 0.5s ease",
+                }}
+              />
+            </div>
+
+            <p style={{ fontSize: "12px", marginTop: "12px" }}>
+              Your financial performance is evaluated across four key indicators.
+            </p>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+                gap: "12px",
+                marginTop: "18px",
+              }}
+            >
+              {[
+                ["Savings", dashboardData.savingsScore, 40],
+                ["Cash Flow", dashboardData.cashFlowScore, 25],
+                ["Budget Control", dashboardData.budgetScore, 25],
+                ["Spending Discipline", dashboardData.spendingDisciplineScore, 10],
+              ].map(([label, score, maximum]) => (
+                <div
+                  key={label}
+                  style={{
+                    padding: "12px",
+                    borderRadius: "9px",
+                    background: "rgba(0,0,0,0.16)",
+                  }}
+                >
+                  <span className="tek-section-label">{label}</span>
+
+                  <h3 style={{ margin: "8px 0 0", color: "#65E8B5" }}>
+                    {score}
+                    <span style={{ fontSize: "12px", color: "#AAB6C5" }}>
+                      /{maximum}
+                    </span>
+                  </h3>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <h3>Financial Health Analysis</h3>
+
+          {/* FINANCIAL HEALTH METRICS */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+              gap: "14px",
+              marginBottom: "22px",
+            }}
+          >
+            <div
+              style={{
+                padding: "18px",
+                borderRadius: "12px",
+                background: "rgba(101, 232, 181, 0.06)",
+                border: "1px solid rgba(101, 232, 181, 0.2)",
+              }}
+            >
+              <span className="tek-section-label">NET CASH FLOW</span>
+
+              <h2
+                style={{
+                  color: dashboardData.netCashFlow >= 0 ? "#65E8B5" : "#FF7777",
+                  margin: "12px 0 0",
+                }}
+              >
+                {formatCurrency(dashboardData.netCashFlow)}
+              </h2>
+            </div>
+
+            <div
+              style={{
+                padding: "18px",
+                borderRadius: "12px",
+                background: "rgba(101, 232, 181, 0.06)",
+                border: "1px solid rgba(101, 232, 181, 0.2)",
+              }}
+            >
+              <span className="tek-section-label">SAVINGS RATE</span>
+
+              <h2
+                style={{
+                  color:
+                    dashboardData.savingsRate === null
+                      ? "#AAB6C5"
+                      : dashboardData.savingsRate >= 20
+                        ? "#65E8B5"
+                        : "#FFB86B",
+                  margin: "12px 0 0",
+                }}
+              >
+                {dashboardData.savingsRate === null
+                  ? "N/A"
+                  : `${dashboardData.savingsRate.toFixed(1)}%`}
+              </h2>
+            </div>
+          </div>
+
+          {/* TEK RECOMMENDATION */}
+          <div
+            style={{
+              padding: "20px",
+              marginBottom: "22px",
+              border: "1px solid rgba(101, 232, 181, 0.25)",
+              borderRadius: "12px",
+              background: "rgba(101, 232, 181, 0.06)",
+            }}
+          >
+            <span className="tek-section-label">
+              <Sparkles size={13} style={{ display: "inline", marginRight: "6px" }} />
+              TEK FINANCIAL RECOMMENDATION
+            </span>
+
+            <p style={{ marginBottom: 0, lineHeight: 1.7 }}>
+              {dashboardData.financialInsight}
+            </p>
+          </div>
+
+          {/* SPENDING INTELLIGENCE */}
+          {dashboardData.topSpendingCategory ? (
+            <>
+              <div
+                style={{
+                  padding: "20px",
+                  marginBottom: "22px",
+                  border: "1px solid rgba(101, 232, 181, 0.25)",
+                  borderRadius: "12px",
+                  background: "rgba(101, 232, 181, 0.06)",
+                }}
+              >
+                <span className="tek-section-label">
+                  HIGHEST SPENDING CATEGORY
+                </span>
+
+                <h2 style={{ margin: "12px 0 5px" }}>
+                  {dashboardData.topSpendingCategory.name}
+                </h2>
+
+                <h3 style={{ color: "#65E8B5", margin: 0 }}>
+                  {formatCurrency(dashboardData.topSpendingCategory.value)}
+                </h3>
+
+                <p>
+                  {dashboardData.topCategoryPercentage.toFixed(1)}% of your
+                  monthly expenses
+                </p>
+              </div>
+
+              <span className="tek-section-label">
+                TOP SPENDING CATEGORIES
+              </span>
+
+              <div className="spending-legend">
+                {dashboardData.topThreeCategories.map((item) => {
+                  const percentage =
+                    dashboardData.monthlyExpenses > 0
+                      ? (item.value / dashboardData.monthlyExpenses) * 100
+                      : 0;
+
+                  return (
+                    <div key={item.name}>
+                      <span>
+                        <i style={{ background: item.color }} />
+                        {item.name} ({percentage.toFixed(1)}%)
+                      </span>
+
+                      <strong>{formatCurrency(item.value)}</strong>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <p>
+              No spending insights available yet. Add an expense to
+              activate spending analysis.
+            </p>
+          )}
+        </section>
+
+        {/* TEK FINANCIAL HEALTH HISTORY */}
+        <section className="premium-panel tek-panel scroll-reveal" style={{ marginTop: "28px" }}>
+          <div className="premium-panel-heading">
+            <div>
+              <span className="tek-section-label">
+                TEK PERFORMANCE ARCHIVE
+              </span>
+
+              <h3>Financial Health History</h3>
+
+              <p>Your monthly financial health score over time.</p>
+            </div>
+
+            <Activity size={22} color="#65E8B5" />
+          </div>
+
+          {historyLoading ? (
+            <p style={{ color: "#8999aa", fontSize: "13px" }}>
+              Loading financial history...
+            </p>
+          ) : historyChartData.length === 0 ? (
+            <p style={{ color: "#8999aa", fontSize: "13px" }}>
+              Your monthly score history will appear here once your first
+              financial health score is saved.
+            </p>
+          ) : (
+            <>
+              <div style={{ height: "260px", marginTop: "20px" }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={historyChartData}
+                    margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      stroke="#244247"
+                      strokeDasharray="4 5"
+                      vertical={false}
+                    />
+
+                    <XAxis
+                      dataKey="month"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: "#91aeb0", fontSize: 12 }}
+                    />
+
+                    <YAxis
+                      domain={[0, 100]}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: "#91aeb0", fontSize: 12 }}
+                    />
+
+                    <Tooltip
+                      formatter={(value) => [`${value}/100`, "Health Score"]}
+                      contentStyle={{
+                        background: "#102126",
+                        border: "1px solid #56e6df",
+                        borderRadius: 8,
+                        color: "#e5ffff",
+                      }}
+                    />
+
+                    <Line
+                      type="monotone"
+                      dataKey="score"
+                      name="Health Score"
+                      stroke="#65E8B5"
+                      strokeWidth={3}
+                      dot={{ r: 5, fill: "#65E8B5" }}
+                      activeDot={{ r: 7 }}
+                      animationDuration={1200}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+
+              <p style={{ color: "#8999aa", fontSize: "11px", marginTop: "12px" }}>
+                One record is maintained per month. Your current month's
+                record updates as your financial activity changes.
+              </p>
+            </>
+          )}
+        </section>
 
         {/* TEK SMART BUDGET MONITOR */}
         <section

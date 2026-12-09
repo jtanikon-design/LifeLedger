@@ -58,6 +58,7 @@ app.use("/api/transactions", transactionRoutes);
 app.use("/api/budgets", budgetRoutes);
 app.use("/api/goals", goalRoutes);
 app.use("/api/settings", settingsRoutes);
+app.use("/api/financial-health", require("./routes/financialHealth"));
 
 // Handle unknown routes
 app.use((req, res) => {
