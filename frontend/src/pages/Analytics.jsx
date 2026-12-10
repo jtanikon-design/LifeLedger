@@ -784,7 +784,7 @@ function Analytics() {
     const topSavingsOpportunity = [...savingsOpportunities].sort(
       (a, b) => b.potentialSavings - a.potentialSavings
     )[0] || null;
-
+    
     // TEK Smart Budget Recovery Planner
     const recoveryDaysRemaining = Math.max(
       0,
@@ -803,6 +803,33 @@ function Analytics() {
           ? "RECOVERY REQUIRED"
           : "MONTH-END REVIEW";
 
+    // TEK Predictive Engine 014 - Smart Spending Action Planner
+    const spendingActions = [...savingsOpportunities]
+      .sort(
+        (a, b) => b.potentialSavings - a.potentialSavings
+      )
+      .slice(0, 3)
+      .map((opportunity, index) => ({
+        id: index + 1,
+        category: opportunity.category,
+        potentialSavings: opportunity.potentialSavings,
+        dailyReduction:
+          recoveryDaysRemaining > 0
+            ? opportunity.potentialSavings / recoveryDaysRemaining
+            : opportunity.potentialSavings,
+        priority:
+          index === 0
+            ? "HIGH PRIORITY"
+            : index === 1
+              ? "MEDIUM PRIORITY"
+              : "LOW PRIORITY",
+        action: `Reduce spending in ${opportunity.category} by ${formatCurrency(
+          recoveryDaysRemaining > 0
+            ? opportunity.potentialSavings / recoveryDaysRemaining
+            : opportunity.potentialSavings
+        )} per day.`,
+      }));
+
     return {
       totalSpent,
       projectedTotal,
@@ -817,6 +844,7 @@ function Analytics() {
       recoveryDaysRemaining,
       recoveryDailyTarget,
       recoveryStatus,
+      spendingActions,
       hasHistoricalData: safeTransactions.some((transaction) => {
         const date = parseTransactionDate(transaction.date);
 
@@ -1284,10 +1312,71 @@ function Analytics() {
                 It is a planning target, not guaranteed savings.
               </p>
             </div>
+          
+          </div>
+
+          {/* TEK Predictive Engine 014 - Smart Spending Action Planner */}
+          <div className="tek-panel" style={{ marginTop: "22px" }}>
+            <div className="panel-header">
+              <div>
+                <span className="section-eyebrow">
+                  TEK SYSTEM // PREDICTIVE ENGINE 014
+                </span>
+                <h3>Smart Spending Action Planner</h3>
+              </div>
+              <Zap size={20} />
+            </div>
+
+            <p style={{ marginTop: "12px" }}>
+              Convert spending predictions into practical daily actions
+              to help protect your monthly budget.
+            </p>
+
+            {predictiveSpending.spendingActions.length > 0 ? (
+              <div style={{ marginTop: "18px" }}>
+                {predictiveSpending.spendingActions.map((action) => (
+                  <div
+                    key={action.id}
+                    className="analytics-stat-card"
+                    style={{ marginBottom: "12px" }}
+                  >
+                    <span className="section-eyebrow">
+                      {action.priority}
+                    </span>
+
+                    <h3 style={{ margin: "8px 0" }}>
+                      {action.category}
+                    </h3>
+
+                    <p>{action.action}</p>
+
+                    <div style={{ marginTop: "12px" }}>
+                      <span className="section-eyebrow">
+                        POTENTIAL REDUCTION
+                      </span>
+                      <h3 style={{ color: "#22d3ee" }}>
+                        {formatCurrency(action.potentialSavings)}
+                      </h3>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ marginTop: "18px" }}>
+                <h3 style={{ color: "#65db9b" }}>
+                  NO ACTION REQUIRED
+                </h3>
+                <p>
+                  No budget overruns have been identified.
+                  Continue maintaining your spending discipline.
+                </p>
+              </div>
+            )}
           </div>
         </section>
 
         <section className="tek-analytics-controls">
+
           <div>
             <span className="tek-section-eyebrow">
               PERFORMANCE MONITOR
