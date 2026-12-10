@@ -61,7 +61,7 @@ function Analytics() {
   const navigate = useNavigate();
   const [period, setPeriod] = useState("6M");
 
-    const {
+  const {
     transactions = [],
     budgets = [],
     formatCurrency,
@@ -71,9 +71,12 @@ function Analytics() {
   const safeTransactions = Array.isArray(transactions)
     ? transactions
     : [];
-    const safeBudgets = Array.isArray(budgets) ? budgets : [];
+
+  const safeBudgets = Array.isArray(budgets) ? budgets : [];
+
   const formatCompact = (amount) => {
     const absoluteAmount = Math.abs(Number(amount) || 0);
+
     const formatted = new Intl.NumberFormat("en-IN", {
       style: "currency",
       currency: currency || "INR",
@@ -86,8 +89,6 @@ function Analytics() {
 
   const analyticsData = useMemo(() => {
     const now = new Date();
-
-    // Generate the previous six calendar months.
     const monthlyData = [];
 
     for (let i = 5; i >= 0; i--) {
@@ -179,7 +180,6 @@ function Analytics() {
       ? (selectedSavings / selectedIncome) * 100
       : 0;
 
-    // Calculate category spending for the selected period.
     const categoryTotals = {};
 
     selectedTransactions.forEach((transaction) => {
@@ -204,7 +204,6 @@ function Analytics() {
       }))
       .sort((a, b) => b.value - a.value);
 
-    // Calculate Monday-to-Sunday spending for the current week.
     const today = new Date(
       now.getFullYear(),
       now.getMonth(),
@@ -322,7 +321,6 @@ function Analytics() {
       }
     });
 
-    // Project this month's totals using the current daily average.
     const projectedIncome =
       daysElapsed > 0
         ? (currentIncome / daysElapsed) * daysInMonth
@@ -333,10 +331,8 @@ function Analytics() {
         ? (currentExpenses / daysElapsed) * daysInMonth
         : 0;
 
-    // Calculate projected savings before using it in the risk monitor.
     const projectedSavings = projectedIncome - projectedExpenses;
 
-    // Collect the previous three completed calendar months.
     const previousMonths = [];
 
     for (let i = 3; i >= 1; i--) {
@@ -398,11 +394,9 @@ function Analytics() {
       (month) => month.transactionCount > 0
     ).length;
 
-    // Divide by all three months so months with no records are not hidden.
     const nextMonthIncome = totalPreviousIncome / 3;
     const nextMonthExpenses = totalPreviousExpenses / 3;
 
-    // This is a transparent data-coverage indicator, not a statistical guarantee.
     const confidenceScore = Math.min(
       90,
       20 + recordedMonths * 15 + Math.min(currentTransactionCount, 10) * 3
@@ -415,7 +409,6 @@ function Analytics() {
           ? "MODERATE DATA COVERAGE"
           : "LIMITED DATA COVERAGE";
 
-    // Compare the latest completed month with the average of the two before it.
     const earlierMonths = previousMonths.slice(0, 2);
     const latestMonth = previousMonths[2];
 
@@ -445,7 +438,8 @@ function Analytics() {
     }
 
     let riskLabel = "INSUFFICIENT DATA";
-    let riskMessage = "Record income and expenses to assess projected financial risk.";
+    let riskMessage =
+      "Record income and expenses to assess projected financial risk.";
 
     if (projectedIncome > 0 || projectedExpenses > 0) {
       if (projectedSavings < 0) {
@@ -456,10 +450,12 @@ function Analytics() {
         projectedExpenses / projectedIncome >= 0.8
       ) {
         riskLabel = "ELEVATED SPENDING";
-        riskMessage = "Projected expenses consume at least 80% of projected income.";
+        riskMessage =
+          "Projected expenses consume at least 80% of projected income.";
       } else {
         riskLabel = "BALANCED OUTLOOK";
-        riskMessage = "Projected income currently exceeds projected expenses with room remaining.";
+        riskMessage =
+          "Projected income currently exceeds projected expenses with room remaining.";
       }
     }
 
@@ -495,7 +491,8 @@ function Analytics() {
       expenses: forecastData.nextMonthExpenses,
     },
   ];
-    // TEK Predictive Spending Intelligence
+
+  // TEK Predictive Spending Intelligence
   const predictiveSpending = useMemo(() => {
     const now = new Date();
 
@@ -707,19 +704,104 @@ function Analytics() {
       "Your tracked budgets are currently within their projected limits. Keep monitoring your spending.";
 
     if (warnings.length > 0) {
-      const highestRisk = warnings[0];
+      const highestRisk = warnings.reduce((highest, current) => {
+        const riskRank = {
+          "LIMIT EXCEEDED": 3,
+          "BREACH PREDICTED": 2,
+          "APPROACHING LIMIT": 1,
+        };
+
+        return riskRank[current.status] > riskRank[highest.status]
+          ? current
+          : highest;
+      });
+
+      const reductionNeeded = Math.max(
+        0,
+        highestRisk.projected - highestRisk.limit
+      );
+
+      if (highestRisk.status === "LIMIT EXCEEDED") {
+        recommendation =
+          `${highestRisk.category} has exceeded its budget. ` +
+          `Projected spending is ${formatCurrency(highestRisk.projected)}, ` +
+          `which is ${formatCurrency(reductionNeeded)} above its limit. ` +
+          `Reduce non-essential expenses to bring spending under control.`;
+      } else if (highestRisk.status === "BREACH PREDICTED") {
+        recommendation =
+          `${highestRisk.category} is at risk of exceeding its budget. ` +
+          `Projected spending is ${formatCurrency(highestRisk.projected)} ` +
+          `against a limit of ${formatCurrency(highestRisk.limit)}. ` +
+          `Consider reducing upcoming expenses.`;
+      } else {
+        recommendation =
+          `${highestRisk.category} is approaching its budget limit. ` +
+          `Review upcoming purchases and keep spending under control.`;
+      }
+    } else if (unusualSpending.length > 0) {
+      const unusual = unusualSpending[0];
 
       recommendation =
-        `${highestRisk.category} needs attention. ` +
-        `Its projected spending is ${formatCurrency(
-          highestRisk.projected
-        )} against a limit of ${formatCurrency(
-          highestRisk.limit
-        )}. Consider reducing non-essential expenses in this category.`;
-    } else if (unusualSpending.length > 0) {
-      recommendation =
-        `${unusualSpending[0].category} spending is trending above its historical average. Review recent transactions in this category.`;
+        `${unusual.category} spending is ${Math.round(unusual.increase)}% above its historical average. ` +
+        `Review recent transactions and look for opportunities to reduce expenses.`;
     }
+
+    // TEK Potential Savings Optimizer
+    const categorySavingsCandidates = budgetPredictions
+      .filter(
+        (budget) =>
+          !budget.isOverall &&
+          budget.projected > budget.limit
+      )
+      .map((budget) => ({
+        category: budget.category || budget.name || "Category",
+        projected: budget.projected,
+        limit: budget.limit,
+        potentialSavings: budget.projected - budget.limit,
+      }));
+
+    const savingsOpportunities =
+      categorySavingsCandidates.length > 0
+        ? categorySavingsCandidates
+        : budgetPredictions
+            .filter(
+              (budget) =>
+                budget.isOverall &&
+                budget.projected > budget.limit
+            )
+            .map((budget) => ({
+              category: budget.category || budget.name || "Overall",
+              projected: budget.projected,
+              limit: budget.limit,
+              potentialSavings: budget.projected - budget.limit,
+            }));
+
+    const potentialSavings = savingsOpportunities.reduce(
+      (total, opportunity) => total + opportunity.potentialSavings,
+      0
+    );
+
+    const topSavingsOpportunity = [...savingsOpportunities].sort(
+      (a, b) => b.potentialSavings - a.potentialSavings
+    )[0] || null;
+
+    // TEK Smart Budget Recovery Planner
+    const recoveryDaysRemaining = Math.max(
+      0,
+      daysInMonth - daysElapsed
+    );
+
+    const recoveryDailyTarget =
+      recoveryDaysRemaining > 0
+        ? potentialSavings / recoveryDaysRemaining
+        : 0;
+
+    const recoveryStatus =
+      potentialSavings <= 0
+        ? "BUDGET ON TRACK"
+        : recoveryDaysRemaining > 0
+          ? "RECOVERY REQUIRED"
+          : "MONTH-END REVIEW";
 
     return {
       totalSpent,
@@ -729,8 +811,74 @@ function Analytics() {
       unusualSpending,
       warnings,
       recommendation,
+      potentialSavings,
+      savingsOpportunities,
+      topSavingsOpportunity,
+      recoveryDaysRemaining,
+      recoveryDailyTarget,
+      recoveryStatus,
+      hasHistoricalData: safeTransactions.some((transaction) => {
+        const date = parseTransactionDate(transaction.date);
+
+        return (
+          date &&
+          date < currentMonthStart &&
+          String(transaction.type || "").toLowerCase() === "expense"
+        );
+      }),
     };
   }, [safeTransactions, safeBudgets, formatCurrency]);
+
+  // TEK Unified Financial Risk Assessment
+  const unifiedRisk = useMemo(() => {
+    const warnings = predictiveSpending.warnings;
+
+    const exceededBudget = warnings.find(
+      (budget) => budget.status === "LIMIT EXCEEDED"
+    );
+
+    if (forecastData.riskLabel === "HIGH FINANCIAL RISK") {
+      return {
+        label: "HIGH FINANCIAL RISK",
+        message: forecastData.riskMessage,
+      };
+    }
+
+    if (exceededBudget) {
+      return {
+        label: "HIGH FINANCIAL RISK",
+        message: `${exceededBudget.category || exceededBudget.name || "A budget"} has exceeded its spending limit. Its projected spending is ${formatCurrency(exceededBudget.projected)} against a limit of ${formatCurrency(exceededBudget.limit)}. Reduce non-essential expenses.`,
+      };
+    }
+
+    const breachBudget = warnings.find(
+      (budget) => budget.status === "BREACH PREDICTED"
+    );
+
+    if (breachBudget) {
+      return {
+        label: "ELEVATED BUDGET RISK",
+        message: `${breachBudget.name || "A budget"} is projected to exceed its spending limit before month-end. Monitor upcoming expenses.`,
+      };
+    }
+
+    const approachingBudget = warnings.find(
+      (budget) => budget.status === "APPROACHING LIMIT"
+    );
+
+    if (approachingBudget) {
+      return {
+        label: "MODERATE BUDGET RISK",
+        message: `${approachingBudget.name || "A budget"} is approaching its projected spending limit. Monitor upcoming expenses.`,
+      };
+    }
+
+    return {
+      label: forecastData.riskLabel,
+      message: forecastData.riskMessage,
+    };
+  }, [forecastData, predictiveSpending, formatCurrency]);
+
   return (
     <div className="tek-dashboard tek-transactions tek-analytics">
       <aside className="tek-sidebar">
@@ -846,161 +994,299 @@ function Analytics() {
             <BarChart3 size={42} />
           </div>
         </section>
+
         <section
-  className="tek-analytics-insights"
-  style={{ marginBottom: "28px" }}
->
-  <div className="section-heading">
-    <div>
-      <span className="section-eyebrow">
-        TEK SYSTEM // PREDICTIVE ENGINE 005
-      </span>
-      <h2>Predictive Spending Intelligence</h2>
-      <p>
-        Forecast your spending trajectory and identify potential budget risks.
-      </p>
-    </div>
-    <span className="status-badge">
-      <Activity size={14} /> LIVE ANALYSIS
-    </span>
-  </div>
-
-  <div className="analytics-stats-grid">
-    <div className="analytics-stat-card">
-      <span>PROJECTED MONTHLY SPENDING</span>
-      <h3>{formatCurrency(predictiveSpending.projectedTotal)}</h3>
-      <p>Estimated month-end expenses</p>
-    </div>
-
-    <div className="analytics-stat-card">
-      <span>EXPECTED REMAINING SPEND</span>
-      <h3>{formatCurrency(predictiveSpending.remainingSpend)}</h3>
-      <p>Estimated spending for the rest of this month</p>
-    </div>
-
-    <div className="analytics-stat-card">
-      <span>BUDGET RISK ALERTS</span>
-      <h3>
-  {predictiveSpending.budgetPredictions.filter(
-    (budget) =>
-      budget.status === "LIMIT EXCEEDED" ||
-      budget.status === "BREACH PREDICTED" ||
-      budget.status === "APPROACHING LIMIT"
-  ).length}
-</h3>
-      <p>Budgets requiring attention</p>
-    </div>
-  </div>
-
-  <div className="tek-panel" style={{ marginTop: "22px" }}>
-    <div className="panel-header">
-      <div>
-        <span className="section-eyebrow">RESOURCE MONITOR</span>
-        <h3>Budget Predictions</h3>
-      </div>
-      <ShieldCheck size={20} />
-    </div>
-
-    {predictiveSpending.budgetPredictions.length > 0 ? (
-      <div className="budget-monitor-list">
-        {predictiveSpending.budgetPredictions.map((budget) => (
-          <div
-            key={budget.id}
-            className="budget-monitor-item"
-            style={{ padding: "16px 0" }}
-          >
-            <div className="budget-monitor-top">
-              <strong>{budget.category}</strong>
-              <span>{budget.status}</span>
+          className="tek-analytics-insights"
+          style={{ marginBottom: "28px" }}
+        >
+          <div className="section-heading">
+            <div>
+              <span className="section-eyebrow">
+                TEK SYSTEM // PREDICTIVE ENGINE 005
+              </span>
+              <h2>Predictive Spending Intelligence</h2>
+              <p>
+                Forecast your spending trajectory and identify potential budget risks.
+              </p>
             </div>
 
-            <div className="budget-progress-track">
-              <div
-                className="budget-progress-fill"
-                style={{
-                  width: `${Math.min(budget.progress, 100)}%`,
-                }}
-              />
+            <span className="status-badge">
+              <Activity size={14} /> LIVE ANALYSIS
+            </span>
+          </div>
+
+          <div className="analytics-stats-grid">
+            <div className="analytics-stat-card">
+              <span>PROJECTED MONTHLY SPENDING</span>
+              <h3>{formatCurrency(predictiveSpending.projectedTotal)}</h3>
+              <p>Estimated month-end expenses</p>
             </div>
 
-            <div className="budget-monitor-bottom">
-              <span>
-                Spent: {formatCurrency(budget.spent)}
-              </span>
-              <span>
-                Limit: {formatCurrency(budget.limit)}
-              </span>
+            <div className="analytics-stat-card">
+              <span>EXPECTED REMAINING SPEND</span>
+              <h3>{formatCurrency(predictiveSpending.remainingEstimate)}</h3>
+              <p>Estimated spending for the rest of this month</p>
             </div>
 
-            <div className="budget-monitor-bottom">
-              <span>
-                Projected: {formatCurrency(budget.projected)}
-              </span>
-              <span>
-                {budget.projected > budget.limit
-                  ? `Over by ${formatCurrency(
-                      budget.projected - budget.limit
-                    )}`
-                  : `Remaining: ${formatCurrency(
-                      budget.limit - budget.projected
-                    )}`}
-              </span>
+            <div className="analytics-stat-card">
+              <span>BUDGET RISK ALERTS</span>
+              <h3>
+                {predictiveSpending.budgetPredictions.filter(
+                  (budget) =>
+                    budget.status === "LIMIT EXCEEDED" ||
+                    budget.status === "BREACH PREDICTED" ||
+                    budget.status === "APPROACHING LIMIT"
+                ).length}
+              </h3>
+              <p>Budgets requiring attention</p>
             </div>
           </div>
-        ))}
-      </div>
-    ) : (
-      <p>
-        No budgets available for prediction. Create a budget to activate
-        budget risk monitoring.
-      </p>
-    )}
-  </div>
 
-  <div className="tek-panel" style={{ marginTop: "22px" }}>
-    <div className="panel-header">
-      <div>
-        <span className="section-eyebrow">ANOMALY DETECTION</span>
-        <h3>Unusual Spending Activity</h3>
-      </div>
-      <Activity size={20} />
-    </div>
+          <div className="tek-panel" style={{ marginTop: "22px" }}>
+            <div className="panel-header">
+              <div>
+                <span className="section-eyebrow">RESOURCE MONITOR</span>
+                <h3>Budget Predictions</h3>
+              </div>
+              <ShieldCheck size={20} />
+            </div>
 
-    {predictiveSpending.unusualSpending.length > 0 ? (
-      predictiveSpending.unusualSpending.map((item) => (
-        <div
-          key={item.category}
-          className="budget-monitor-item"
-          style={{ padding: "14px 0" }}
-        >
-          <strong>{item.category}</strong>
-          <p>
-            Spending is approximately {item.increase}% above its
-            historical monthly average.
-          </p>
-        </div>
-      ))
-    ) : (
-      <p>
-        {predictiveSpending.hasHistoricalData
-          ? "No unusual spending increases detected."
-          : "Not enough historical spending data to identify unusual activity yet."}
-      </p>
-    )}
-  </div>
+            {predictiveSpending.budgetPredictions.length > 0 ? (
+              <div className="budget-monitor-list">
+                {predictiveSpending.budgetPredictions.map((budget) => (
+                  <div
+                    key={budget.id}
+                    className="budget-monitor-item"
+                    style={{ padding: "16px 0" }}
+                  >
+                    <div className="budget-monitor-top">
+                      <strong>{budget.category}</strong>
+                      <span>{budget.status}</span>
+                    </div>
 
-  <div className="tek-panel" style={{ marginTop: "22px" }}>
-    <div className="panel-header">
-      <div>
-        <span className="section-eyebrow">TEK ADVISORY</span>
-        <h3>Smart Recommendation</h3>
-      </div>
-      <Zap size={20} />
-    </div>
+                    <div className="budget-progress-track">
+                      <div
+                        className="budget-progress-fill"
+                        style={{
+                          width: `${Math.min(budget.projectedUsage, 100)}%`,
+                        }}
+                      />
+                    </div>
 
-    <p>{predictiveSpending.recommendation}</p>
-  </div>
-</section>
+                    <div className="budget-monitor-bottom">
+                      <span>
+                        Spent: {formatCurrency(budget.spent)}
+                      </span>
+                      <span>
+                        Limit: {formatCurrency(budget.limit)}
+                      </span>
+                    </div>
+
+                    <div className="budget-monitor-bottom">
+                      <span>
+                        Projected: {formatCurrency(budget.projected)}
+                      </span>
+                      <span>
+                        {budget.projected > budget.limit
+                          ? `Over by ${formatCurrency(
+                              budget.projected - budget.limit
+                            )}`
+                          : `Remaining: ${formatCurrency(
+                              budget.limit - budget.projected
+                            )}`}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p>
+                No budgets available for prediction. Create a budget to activate
+                budget risk monitoring.
+              </p>
+            )}
+          </div>
+
+          <div className="tek-panel" style={{ marginTop: "22px" }}>
+            <div className="panel-header">
+              <div>
+                <span className="section-eyebrow">ANOMALY DETECTION</span>
+                <h3>Unusual Spending Activity</h3>
+              </div>
+              <Activity size={20} />
+            </div>
+
+            {predictiveSpending.unusualSpending.length > 0 ? (
+              predictiveSpending.unusualSpending.map((item) => (
+                <div
+                  key={item.category}
+                  className="budget-monitor-item"
+                  style={{ padding: "14px 0" }}
+                >
+                  <strong>{item.category}</strong>
+                  <p>
+                    Spending is approximately {item.increase}% above its
+                    historical monthly average.
+                  </p>
+                </div>
+              ))
+            ) : (
+              <p>
+                {predictiveSpending.hasHistoricalData
+                  ? "No unusual spending increases detected."
+                  : "Not enough historical spending data to identify unusual activity yet."}
+              </p>
+            )}
+          </div>
+
+          <div className="tek-panel" style={{ marginTop: "22px" }}>
+            <div className="panel-header">
+              <div>
+                <span className="section-eyebrow">TEK ADVISORY</span>
+                <h3>Smart Recommendation</h3>
+              </div>
+              <Zap size={20} />
+            </div>
+
+            <p>{predictiveSpending.recommendation}</p>
+          </div>
+
+          {/* TEK Potential Savings Optimizer */}
+          <div className="tek-panel" style={{ marginTop: "22px" }}>
+            <div className="panel-header">
+              <div>
+                <span className="section-eyebrow">
+                  TEK RESOURCE OPTIMIZER
+                </span>
+                <h3>Potential Savings Optimizer</h3>
+              </div>
+              <Zap size={20} />
+            </div>
+
+            <div style={{ marginTop: "18px" }}>
+              <span className="section-eyebrow">
+                ESTIMATED SPENDING REDUCTION TARGET
+              </span>
+
+              <h2 style={{ margin: "8px 0", color: "#22d3ee" }}>
+                {formatCurrency(predictiveSpending.potentialSavings)}
+              </h2>
+
+              <p>
+                Estimated reduction needed to bring projected spending within
+                the identified budget limits. Actual savings are not guaranteed.
+              </p>
+            </div>
+
+            {predictiveSpending.topSavingsOpportunity ? (
+              <div style={{ marginTop: "18px" }}>
+                <span className="section-eyebrow">TOP SAVINGS OPPORTUNITY</span>
+
+                <h3 style={{ marginTop: "8px" }}>
+                  {predictiveSpending.topSavingsOpportunity.category}
+                </h3>
+
+                <p>
+                  Projected spending:{" "}
+                  {formatCurrency(
+                    predictiveSpending.topSavingsOpportunity.projected
+                  )}
+                </p>
+
+                <p>
+                  Budget limit:{" "}
+                  {formatCurrency(
+                    predictiveSpending.topSavingsOpportunity.limit
+                  )}
+                </p>
+
+                <p>
+                  Reduction target:{" "}
+                  <strong>
+                    {formatCurrency(
+                      predictiveSpending.topSavingsOpportunity.potentialSavings
+                    )}
+                  </strong>
+                </p>
+              </div>
+            ) : (
+              <p style={{ marginTop: "16px" }}>
+                No projected budget overruns detected. Keep maintaining your
+                current spending discipline.
+              </p>
+            )}
+          </div>
+
+          {/* TEK Smart Budget Recovery Planner */}
+          <div className="tek-panel" style={{ marginTop: "22px" }}>
+            <div className="panel-header">
+              <div>
+                <span className="section-eyebrow">
+                  TEK SYSTEM // PREDICTIVE ENGINE 013
+                </span>
+                <h3>Smart Budget Recovery Planner</h3>
+              </div>
+              <ShieldCheck size={20} />
+            </div>
+
+            <div style={{ marginTop: "18px" }}>
+              <span className="section-eyebrow">RECOVERY STATUS</span>
+
+              <h2
+                style={{
+                  margin: "8px 0",
+                  color:
+                    predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                      ? "#65db9b"
+                      : "#22d3ee",
+                }}
+              >
+                {predictiveSpending.recoveryStatus}
+              </h2>
+
+              <p>
+                {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                  ? "Your projected spending is currently within the identified budget limits. Maintain your spending discipline."
+                  : predictiveSpending.recoveryStatus === "RECOVERY REQUIRED"
+                    ? "Your projected spending exceeds the identified budget limits. Follow the daily reduction target to help bring spending under control."
+                    : "The month has ended. Review your spending and prepare your budget for the next month."}
+              </p>
+            </div>
+
+            <div className="analytics-stats-grid" style={{ marginTop: "20px" }}>
+              <div className="analytics-stat-card">
+                <span>DAYS REMAINING</span>
+                <h3>{predictiveSpending.recoveryDaysRemaining}</h3>
+                <p>Days left in this month</p>
+              </div>
+
+              <div className="analytics-stat-card">
+                <span>DAILY REDUCTION TARGET</span>
+                <h3>
+                  {formatCurrency(predictiveSpending.recoveryDailyTarget)}
+                </h3>
+                <p>Estimated reduction per remaining day</p>
+              </div>
+            </div>
+
+            <div style={{ marginTop: "18px" }}>
+              <span className="section-eyebrow">
+                TOTAL RECOVERY TARGET
+              </span>
+
+              <h2 style={{ margin: "8px 0", color: "#22d3ee" }}>
+                {formatCurrency(predictiveSpending.potentialSavings)}
+              </h2>
+
+              <p>
+                This is the estimated spending reduction needed to bring
+                projected spending within the identified budget limits.
+                It is a planning target, not guaranteed savings.
+              </p>
+            </div>
+          </div>
+        </section>
+
         <section className="tek-analytics-controls">
           <div>
             <span className="tek-section-eyebrow">
@@ -1328,232 +1614,232 @@ function Analytics() {
             </ResponsiveContainer>
           </div>
         </section>
-        
-  <section className="tek-panel tek-weekly-panel">
-    <div className="tek-section-heading">
-      <div>
-        <span className="tek-section-eyebrow">
-          TEK PREDICTION ENGINE / 004
-        </span>
-        <h2>Financial forecasting</h2>
-        <p>Estimated financial performance using transaction history</p>
-      </div>
 
-      <span className="tek-chart-badge">
-        <Activity size={13} /> AI PROJECTION
-      </span>
-    </div>
-
-    {!forecastData.hasCurrentMonthData &&
-    !forecastData.hasForecastHistory ? (
-      <p>
-        Not enough transaction data yet. Add income and expenses to
-        activate financial forecasting.
-      </p>
-    ) : (
-      <>
-        <div className="tek-stats-grid">
-          <div className="tek-stat-card">
-            <div className="tek-stat-label">
-              THIS MONTH · PROJECTED INCOME
-            </div>
-            <h3>
-              {formatCurrency(forecastData.projectedIncome)}
-            </h3>
-            <div className="tek-stat-foot">
-              ESTIMATED MONTH-END INFLOW
-            </div>
-          </div>
-
-          <div className="tek-stat-card">
-            <div className="tek-stat-label">
-              THIS MONTH · PROJECTED EXPENSES
-            </div>
-            <h3>
-              {formatCurrency(forecastData.projectedExpenses)}
-            </h3>
-            <div className="tek-stat-foot">
-              ESTIMATED MONTH-END OUTFLOW
-            </div>
-          </div>
-
-          <div className="tek-stat-card">
-            <div className="tek-stat-label">
-              THIS MONTH · PROJECTED SAVINGS
-            </div>
-            <h3>
-              {formatCurrency(forecastData.projectedSavings)}
-            </h3>
-            <div className="tek-stat-foot">
-              ESTIMATED INCOME MINUS EXPENSES
-            </div>
-          </div>
-        </div>
-
-        <div className="tek-stats-grid" style={{ marginTop: 22 }}>
-          <div className="tek-stat-card">
-            <div className="tek-stat-top">
-              <span className="tek-stat-icon">
-                <ShieldCheck size={19} />
+        <section className="tek-panel tek-weekly-panel">
+          <div className="tek-section-heading">
+            <div>
+              <span className="tek-section-eyebrow">
+                TEK PREDICTION ENGINE / 004
               </span>
-              <span className="tek-stat-change">
-                {forecastData.confidenceScore}%
-              </span>
+              <h2>Financial forecasting</h2>
+              <p>Estimated financial performance using transaction history</p>
             </div>
-            <div className="tek-stat-label">FORECAST DATA COVERAGE</div>
-            <h3>{forecastData.confidenceLabel}</h3>
-            <div className="tek-stat-foot">
-              Based on available transaction history
-            </div>
-          </div>
 
-          <div className="tek-stat-card">
-            <div className="tek-stat-top">
-              <span className="tek-stat-icon">
-                {forecastData.spendingTrendPercent !== null &&
-                forecastData.spendingTrendPercent > 5 ? (
-                  <TrendingUp size={19} />
-                ) : (
-                  <TrendingDown size={19} />
-                )}
-              </span>
-              <span className="tek-stat-change">
-                {forecastData.spendingTrendPercent === null
-                  ? "—"
-                  : `${forecastData.spendingTrendPercent > 0 ? "+" : ""}${forecastData.spendingTrendPercent.toFixed(1)}%`}
-              </span>
-            </div>
-            <div className="tek-stat-label">SPENDING TREND</div>
-            <h3>{forecastData.spendingTrendLabel}</h3>
-            <div className="tek-stat-foot">
-              Latest completed month vs earlier-month average
-            </div>
-          </div>
-
-          <div className="tek-stat-card">
-            <div className="tek-stat-top">
-              <span className="tek-stat-icon">
-                <Activity size={19} />
-              </span>
-              <span className="tek-stat-change">RISK MONITOR</span>
-            </div>
-            <div className="tek-stat-label">PROJECTED FINANCIAL RISK</div>
-            <h3>{forecastData.riskLabel}</h3>
-            <div className="tek-stat-foot">
-              {forecastData.riskMessage}
-            </div>
-          </div>
-        </div>
-
-        <p style={{ marginTop: 12 }}>
-          Data coverage is a simple indicator based on available records,
-          not a statistical confidence guarantee. Spending trends require
-          historical monthly transactions.
-        </p>
-
-        <div className="tek-section-heading" style={{ marginTop: 28 }}>
-          <div>
-            <span className="tek-section-eyebrow">
-              FUTURE RESOURCE ESTIMATE
+            <span className="tek-chart-badge">
+              <Activity size={13} /> AI PROJECTION
             </span>
-            <h2>Next month forecast</h2>
-            <p>
-              Average of the previous three completed calendar months
-            </p>
           </div>
-        </div>
 
-        {forecastData.hasForecastHistory ? (
-          <>
-            <div className="tek-weekly-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={forecastChartData}>
-                  <CartesianGrid
-                    stroke="#234044"
-                    strokeDasharray="3 5"
-                    vertical={false}
-                  />
-
-                  <XAxis
-                    dataKey="month"
-                    stroke="#78999c"
-                    tickLine={false}
-                    axisLine={false}
-                  />
-
-                  <YAxis
-                    stroke="#78999c"
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={formatCompact}
-                    width={65}
-                  />
-
-                  <Tooltip
-                    contentStyle={{
-                      background: "#102326",
-                      border: "1px solid #31565a",
-                      borderRadius: "10px",
-                      color: "#eaffff",
-                    }}
-                    formatter={(value) => formatCurrency(value)}
-                  />
-
-                  <Bar
-                    dataKey="income"
-                    name="Income"
-                    fill="#56e6df"
-                    radius={[6, 6, 0, 0]}
-                  />
-
-                  <Bar
-                    dataKey="expenses"
-                    name="Expenses"
-                    fill="#ff8585"
-                    radius={[6, 6, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-
-            <div className="tek-stats-grid">
-              <div className="tek-stat-card">
-                <div className="tek-stat-label">
-                  NEXT MONTH · EXPECTED INCOME
-                </div>
-                <h3>{formatCurrency(forecastData.nextMonthIncome)}</h3>
-              </div>
-
-              <div className="tek-stat-card">
-                <div className="tek-stat-label">
-                  NEXT MONTH · EXPECTED EXPENSES
-                </div>
-                <h3>{formatCurrency(forecastData.nextMonthExpenses)}</h3>
-              </div>
-
-              <div className="tek-stat-card">
-                <div className="tek-stat-label">
-                  NEXT MONTH · EXPECTED SAVINGS
-                </div>
-                <h3>{formatCurrency(forecastData.nextMonthSavings)}</h3>
-              </div>
-            </div>
-
-            <p style={{ marginTop: 16 }}>
-              Forecast based on {forecastData.recordedMonths} of the
-              previous three months containing transactions.
-              These are estimates, not guaranteed outcomes.
+          {!forecastData.hasCurrentMonthData &&
+          !forecastData.hasForecastHistory ? (
+            <p>
+              Not enough transaction data yet. Add income and expenses to
+              activate financial forecasting.
             </p>
-          </>
-        ) : (
-          <p>
-            Add transactions from previous months to activate the
-            next-month forecast.
-          </p>
-        )}
-      </>
-    )}
-  </section>
+          ) : (
+            <>
+              <div className="tek-stats-grid">
+                <div className="tek-stat-card">
+                  <div className="tek-stat-label">
+                    THIS MONTH · PROJECTED INCOME
+                  </div>
+                  <h3>
+                    {formatCurrency(forecastData.projectedIncome)}
+                  </h3>
+                  <div className="tek-stat-foot">
+                    ESTIMATED MONTH-END INFLOW
+                  </div>
+                </div>
+
+                <div className="tek-stat-card">
+                  <div className="tek-stat-label">
+                    THIS MONTH · PROJECTED EXPENSES
+                  </div>
+                  <h3>
+                    {formatCurrency(forecastData.projectedExpenses)}
+                  </h3>
+                  <div className="tek-stat-foot">
+                    ESTIMATED MONTH-END OUTFLOW
+                  </div>
+                </div>
+
+                <div className="tek-stat-card">
+                  <div className="tek-stat-label">
+                    THIS MONTH · PROJECTED SAVINGS
+                  </div>
+                  <h3>
+                    {formatCurrency(forecastData.projectedSavings)}
+                  </h3>
+                  <div className="tek-stat-foot">
+                    ESTIMATED INCOME MINUS EXPENSES
+                  </div>
+                </div>
+              </div>
+
+              <div className="tek-stats-grid" style={{ marginTop: 22 }}>
+                <div className="tek-stat-card">
+                  <div className="tek-stat-top">
+                    <span className="tek-stat-icon">
+                      <ShieldCheck size={19} />
+                    </span>
+                    <span className="tek-stat-change">
+                      {forecastData.confidenceScore}%
+                    </span>
+                  </div>
+                  <div className="tek-stat-label">FORECAST DATA COVERAGE</div>
+                  <h3>{forecastData.confidenceLabel}</h3>
+                  <div className="tek-stat-foot">
+                    Based on available transaction history
+                  </div>
+                </div>
+
+                <div className="tek-stat-card">
+                  <div className="tek-stat-top">
+                    <span className="tek-stat-icon">
+                      {forecastData.spendingTrendPercent !== null &&
+                      forecastData.spendingTrendPercent > 5 ? (
+                        <TrendingUp size={19} />
+                      ) : (
+                        <TrendingDown size={19} />
+                      )}
+                    </span>
+                    <span className="tek-stat-change">
+                      {forecastData.spendingTrendPercent === null
+                        ? "—"
+                        : `${forecastData.spendingTrendPercent > 0 ? "+" : ""}${forecastData.spendingTrendPercent.toFixed(1)}%`}
+                    </span>
+                  </div>
+                  <div className="tek-stat-label">SPENDING TREND</div>
+                  <h3>{forecastData.spendingTrendLabel}</h3>
+                  <div className="tek-stat-foot">
+                    Latest completed month vs earlier-month average
+                  </div>
+                </div>
+
+                <div className="tek-stat-card">
+                  <div className="tek-stat-top">
+                    <span className="tek-stat-icon">
+                      <Activity size={19} />
+                    </span>
+                    <span className="tek-stat-change">RISK MONITOR</span>
+                  </div>
+                  <div className="tek-stat-label">PROJECTED FINANCIAL RISK</div>
+                  <h3>{unifiedRisk.label}</h3>
+                  <div className="tek-stat-foot">
+                    {unifiedRisk.message}
+                  </div>
+                </div>
+              </div>
+
+              <p style={{ marginTop: 12 }}>
+                Data coverage is a simple indicator based on available records,
+                not a statistical confidence guarantee. Spending trends require
+                historical monthly transactions.
+              </p>
+
+              <div className="tek-section-heading" style={{ marginTop: 28 }}>
+                <div>
+                  <span className="tek-section-eyebrow">
+                    FUTURE RESOURCE ESTIMATE
+                  </span>
+                  <h2>Next month forecast</h2>
+                  <p>
+                    Average of the previous three completed calendar months
+                  </p>
+                </div>
+              </div>
+
+              {forecastData.hasForecastHistory ? (
+                <>
+                  <div className="tek-weekly-chart">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={forecastChartData}>
+                        <CartesianGrid
+                          stroke="#234044"
+                          strokeDasharray="3 5"
+                          vertical={false}
+                        />
+
+                        <XAxis
+                          dataKey="month"
+                          stroke="#78999c"
+                          tickLine={false}
+                          axisLine={false}
+                        />
+
+                        <YAxis
+                          stroke="#78999c"
+                          tickLine={false}
+                          axisLine={false}
+                          tickFormatter={formatCompact}
+                          width={65}
+                        />
+
+                        <Tooltip
+                          contentStyle={{
+                            background: "#102326",
+                            border: "1px solid #31565a",
+                            borderRadius: "10px",
+                            color: "#eaffff",
+                          }}
+                          formatter={(value) => formatCurrency(value)}
+                        />
+
+                        <Bar
+                          dataKey="income"
+                          name="Income"
+                          fill="#56e6df"
+                          radius={[6, 6, 0, 0]}
+                        />
+
+                        <Bar
+                          dataKey="expenses"
+                          name="Expenses"
+                          fill="#ff8585"
+                          radius={[6, 6, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="tek-stats-grid">
+                    <div className="tek-stat-card">
+                      <div className="tek-stat-label">
+                        NEXT MONTH · EXPECTED INCOME
+                      </div>
+                      <h3>{formatCurrency(forecastData.nextMonthIncome)}</h3>
+                    </div>
+
+                    <div className="tek-stat-card">
+                      <div className="tek-stat-label">
+                        NEXT MONTH · EXPECTED EXPENSES
+                      </div>
+                      <h3>{formatCurrency(forecastData.nextMonthExpenses)}</h3>
+                    </div>
+
+                    <div className="tek-stat-card">
+                      <div className="tek-stat-label">
+                        NEXT MONTH · EXPECTED SAVINGS
+                      </div>
+                      <h3>{formatCurrency(forecastData.nextMonthSavings)}</h3>
+                    </div>
+                  </div>
+
+                  <p style={{ marginTop: 16 }}>
+                    Forecast based on {forecastData.recordedMonths} of the
+                    previous three months containing transactions.
+                    These are estimates, not guaranteed outcomes.
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Add transactions from previous months to activate the
+                  next-month forecast.
+                </p>
+              )}
+            </>
+          )}
+        </section>
 
         <section className="tek-analytics-insights">
           <div className="tek-insight-heading">
