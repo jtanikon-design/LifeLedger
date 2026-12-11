@@ -1,5 +1,5 @@
 
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
 
 import Dashboard from "./pages/Dashboard";
 import Transactions from "./pages/Transactions";
@@ -14,7 +14,7 @@ import { FinanceProvider } from "./context/FinanceContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { Zap } from "lucide-react";
 
-function ProtectedRoute({ children }) {
+function ProtectedRoute() {
   const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
@@ -39,7 +39,7 @@ function ProtectedRoute({ children }) {
 
   return (
     <FinanceProvider>
-      {children}
+      <Outlet />
     </FinanceProvider>
   );
 }
@@ -74,12 +74,14 @@ function AppRoutes() {
         }
       />
 
-      <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-      <Route path="/transactions" element={<ProtectedRoute><Transactions /></ProtectedRoute>} />
-      <Route path="/budgets" element={<ProtectedRoute><Budgets /></ProtectedRoute>} />
-      <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
-      <Route path="/goals" element={<ProtectedRoute><Goals /></ProtectedRoute>} />
-      <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
+      <Route element={<ProtectedRoute />}>
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/transactions" element={<Transactions />} />
+        <Route path="/budgets" element={<Budgets />} />
+        <Route path="/analytics" element={<Analytics />} />
+        <Route path="/goals" element={<Goals />} />
+        <Route path="/settings" element={<Settings />} />
+      </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
