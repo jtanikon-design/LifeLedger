@@ -33,12 +33,29 @@ Frontend
 - Recharts
 - Lucide React
 
-Project Structure
+## 📁 Project Structure
 
+LifeLedger follows a modular project organization, separating frontend and backend development.
+
+```text
 LifeLedger/
-├── backend/
-├── frontend/
-└── .gitignore
+│
+├── backend/          # Backend application
+│
+├── frontend/         # Frontend application
+│
+├── .gitignore        # Git ignored files
+│
+└── README.md         # Project documentation
+```
+
+### Architecture
+
+| Directory | Responsibility |
+|---|---|
+| `frontend/` | User interface and client-side functionality |
+| `backend/` | Server-side application and backend logic |
+| `.gitignore` | Excludes unnecessary files from Git |
 
 Project Goals
 
@@ -50,7 +67,17 @@ Project Goals
 
 Project Status
 
-LifeLedger is an ongoing development project. New features and improvements are being developed continuously.
+LifeLedger is actively under development.
+
+The platform is being built incrementally, with a focus on:
+
+- Financial dashboard and transaction management
+- Budget planning and monitoring
+- Financial analytics and insights
+- Predictive spending intelligence
+- User experience and application architecture
+
+Features, functionality and documentation will evolve as development progresses.
 
 Author
 
