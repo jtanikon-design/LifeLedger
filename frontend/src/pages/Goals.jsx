@@ -41,6 +41,12 @@ function Goals() {
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
 
+  const [showContributeModal, setShowContributeModal] = useState(false);
+  const [contributingGoal, setContributingGoal] = useState(null);
+  const [contributionAmount, setContributionAmount] = useState("");
+  const [contributionError, setContributionError] = useState("");
+  const [isSubmittingContribution, setIsSubmittingContribution] = useState(false);
+
   const [form, setForm] = useState({
     name: "",
     category: "Savings",
@@ -79,6 +85,49 @@ function Goals() {
     });
 
     setShowModal(true);
+  };
+  const openContributeModal = (goal) => {
+    setContributingGoal(goal);
+    setContributionAmount("");
+    setContributionError("");
+    setIsSubmittingContribution(false);
+    setShowContributeModal(true);
+  };
+
+  const handleContributeSubmit = async (e) => {
+    e.preventDefault();
+    if (!contributingGoal) return;
+
+    setContributionError("");
+    const amount = Number(contributionAmount);
+    const target = Number(contributingGoal.target) || 0;
+    const currentSaved = Number(contributingGoal.saved) || 0;
+    const remaining = Math.max(target - currentSaved, 0);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setContributionError("Please enter a valid positive contribution amount.");
+      return;
+    }
+
+    if (amount > remaining) {
+      setContributionError(`Contribution cannot exceed the remaining amount (${formatCurrency(remaining)}).`);
+      return;
+    }
+
+    const newSavedAmount = currentSaved + amount;
+
+    try {
+      setIsSubmittingContribution(true);
+      await updateGoal(contributingGoal.id, { saved: newSavedAmount });
+      setShowContributeModal(false);
+      setContributingGoal(null);
+      setContributionAmount("");
+      setContributionError("");
+    } catch (err) {
+      setContributionError(err?.message || "Failed to update goal contribution. Please try again.");
+    } finally {
+      setIsSubmittingContribution(false);
+    }
   };
 
   const openEditModal = (goal) => {
@@ -448,7 +497,18 @@ function Goals() {
                       DEADLINE: {goal.deadline || "Not set"}
                     </span>
 
-                    {completed && <strong>MISSION COMPLETE</strong>}
+                    {completed ? (
+                      <strong>MISSION COMPLETE</strong>
+                    ) : (
+                      <button
+                        type="button"
+                        className="tek-goal-add-button"
+                        style={{ padding: "6px 12px", fontSize: "10px", marginLeft: "auto" }}
+                        onClick={() => openContributeModal(goal)}
+                      >
+                        <Plus size={13} /> Contribute
+                      </button>
+                    )}
                   </div>
                 </article>
               );
@@ -570,6 +630,68 @@ function Goals() {
           </form>
         </div>
       )}
+      {showContributeModal && contributingGoal && (
+        <div
+          className="tek-goal-modal-overlay"
+          onClick={() => !isSubmittingContribution && setShowContributeModal(false)}
+        >
+          <form
+            className="tek-goal-modal"
+            onSubmit={handleContributeSubmit}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="tek-goal-modal-heading">
+              <div>
+                <span className="tek-section-eyebrow">
+                  QUICK CONTRIBUTION
+                </span>
+                <h2>Contribute to Goal</h2>
+              </div>
+
+              <button
+                type="button"
+                className="tek-goal-close"
+                onClick={() => !isSubmittingContribution && setShowContributeModal(false)}
+                aria-label="Close"
+                disabled={isSubmittingContribution}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{ marginBottom: "16px", color: "#91abad", fontSize: "12px", display: "flex", flexDirection: "column", gap: "6px" }}>
+              <div><strong style={{ color: "#e9ffff" }}>Goal:</strong> {contributingGoal.name}</div>
+              <div><strong style={{ color: "#e9ffff" }}>Current Saved:</strong> {formatCurrency(Number(contributingGoal.saved) || 0)}</div>
+              <div><strong style={{ color: "#e9ffff" }}>Target:</strong> {formatCurrency(Number(contributingGoal.target) || 0)}</div>
+              <div><strong style={{ color: "#e9ffff" }}>Remaining:</strong> {formatCurrency(Math.max((Number(contributingGoal.target) || 0) - (Number(contributingGoal.saved) || 0), 0))}</div>
+            </div>
+
+            {contributionError && (
+              <div style={{ marginBottom: "16px", padding: "10px 12px", background: "rgba(255, 100, 100, 0.15)", border: "1px solid rgba(255, 100, 100, 0.4)", borderRadius: "8px", color: "#ff8b8b", fontSize: "11px" }}>
+                {contributionError}
+              </div>
+            )}
+
+            <label>CONTRIBUTION AMOUNT ({currency || "INR"})</label>
+            <input
+              type="number"
+              step="any"
+              min="0.01"
+              placeholder="Enter amount to contribute"
+              value={contributionAmount}
+              onChange={(e) => setContributionAmount(e.target.value)}
+              disabled={isSubmittingContribution}
+              required
+            />
+
+            <button type="submit" className="tek-goal-submit" disabled={isSubmittingContribution} style={{ marginTop: "16px" }}>
+              <Plus size={17} />
+              {isSubmittingContribution ? "Processing..." : "Confirm Contribution"}
+            </button>
+          </form>
+        </div>
+      )}
+
     </div>
   );
 }
