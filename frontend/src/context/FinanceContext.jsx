@@ -120,6 +120,8 @@ export function FinanceProvider({ children }) {
     const preferences = loadData(preferencesStorageKey, {});
     return preferences.currency || "INR";
   });
+  const [syncState, setSyncState] = useState("loading"); // "loading" | "synced" | "error"
+
 
   const syncStarted = useRef(false);
 
@@ -334,6 +336,8 @@ export function FinanceProvider({ children }) {
           )
         );
 
+        setSyncState("synced");
+
         console.log(
           `LIFELEDGER FINANCIAL DATA SYNCED FOR USER ${userId}`
         );
@@ -341,6 +345,7 @@ export function FinanceProvider({ children }) {
         console.error("Finance database sync failed:", error);
 
         if (!cancelled) {
+          setSyncState("error");
           window.alert(
             error.response?.data?.message ||
               "Could not connect to the LifeLedger database. Please check your backend."
@@ -415,6 +420,15 @@ export function FinanceProvider({ children }) {
 
   // ADD TRANSACTION.
   const addTransaction = async (transaction) => {
+    if (syncState !== "synced") {
+      window.alert(
+        syncState === "loading"
+          ? "Please wait while your financial data is loading..."
+          : "Cannot perform operation because database synchronization failed."
+      );
+      return null;
+    }
+
     try {
       const response = await API.post(
         "/transactions",
@@ -443,6 +457,15 @@ export function FinanceProvider({ children }) {
 
   // DELETE TRANSACTION.
   const deleteTransaction = async (id) => {
+    if (syncState !== "synced") {
+      window.alert(
+        syncState === "loading"
+          ? "Please wait while your financial data is loading..."
+          : "Cannot perform operation because database synchronization failed."
+      );
+      return false;
+    }
+
     try {
       await API.delete(`/transactions/${id}`);
 
@@ -467,6 +490,15 @@ export function FinanceProvider({ children }) {
 
   // ADD BUDGET.
   const addBudget = async (budget) => {
+    if (syncState !== "synced") {
+      window.alert(
+        syncState === "loading"
+          ? "Please wait while your financial data is loading..."
+          : "Cannot perform operation because database synchronization failed."
+      );
+      return null;
+    }
+
     try {
       const response = await API.post("/budgets", {
         name: budget.name || budget.category || "Unnamed Budget",
@@ -499,6 +531,15 @@ export function FinanceProvider({ children }) {
 
   // UPDATE BUDGET.
   const updateBudget = async (id, updatedBudget) => {
+    if (syncState !== "synced") {
+      window.alert(
+        syncState === "loading"
+          ? "Please wait while your financial data is loading..."
+          : "Cannot perform operation because database synchronization failed."
+      );
+      return false;
+    }
+
     try {
       const currentBudget = budgets.find(
         (budget) => String(budget.id) === String(id)
@@ -545,6 +586,15 @@ export function FinanceProvider({ children }) {
 
   // DELETE BUDGET.
   const deleteBudget = async (id) => {
+    if (syncState !== "synced") {
+      window.alert(
+        syncState === "loading"
+          ? "Please wait while your financial data is loading..."
+          : "Cannot perform operation because database synchronization failed."
+      );
+      return false;
+    }
+
     try {
       await API.delete(`/budgets/${id}`);
 
@@ -569,6 +619,15 @@ export function FinanceProvider({ children }) {
 
   // ADD GOAL.
   const addGoal = async (goal) => {
+    if (syncState !== "synced") {
+      window.alert(
+        syncState === "loading"
+          ? "Please wait while your financial data is loading..."
+          : "Cannot perform operation because database synchronization failed."
+      );
+      return null;
+    }
+
     try {
       const response = await API.post("/goals", {
         name: goal.name,
@@ -602,6 +661,15 @@ export function FinanceProvider({ children }) {
 
   // UPDATE GOAL.
   const updateGoal = async (id, updatedGoal) => {
+    if (syncState !== "synced") {
+      window.alert(
+        syncState === "loading"
+          ? "Please wait while your financial data is loading..."
+          : "Cannot perform operation because database synchronization failed."
+      );
+      return false;
+    }
+
     try {
       const currentGoal = goals.find(
         (goal) => String(goal.id) === String(id)
@@ -649,6 +717,15 @@ export function FinanceProvider({ children }) {
 
   // DELETE GOAL.
   const deleteGoal = async (id) => {
+    if (syncState !== "synced") {
+      window.alert(
+        syncState === "loading"
+          ? "Please wait while your financial data is loading..."
+          : "Cannot perform operation because database synchronization failed."
+      );
+      return false;
+    }
+
     try {
       await API.delete(`/goals/${id}`);
 
@@ -713,6 +790,7 @@ export function FinanceProvider({ children }) {
     currency,
     setCurrency,
     formatCurrency,
+    syncState,
   };
 
   return (
