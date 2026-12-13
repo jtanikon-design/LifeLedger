@@ -1,4 +1,3 @@
-
 const jwt = require("jsonwebtoken");
 
 function authenticateToken(req, res, next) {
@@ -29,8 +28,7 @@ function authenticateToken(req, res, next) {
 
     if (
       !decoded ||
-      !Number.isInteger(decoded.id) ||
-      decoded.id <= 0 ||
+      !decoded.id ||
       typeof decoded.email !== "string"
     ) {
       return res.status(403).json({
@@ -40,7 +38,7 @@ function authenticateToken(req, res, next) {
     }
 
     req.user = {
-      id: decoded.id,
+      id: String(decoded.id),
       email: decoded.email,
     };
 

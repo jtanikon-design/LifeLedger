@@ -1,23 +1,20 @@
-
 const express = require("express");
 const router = express.Router();
 
-const db = require("../database");
+const Goal = require("../models/Goal");
 const authenticateToken = require("../middleware/auth");
 
 router.use(authenticateToken);
 
-function getGoalId(req, res) {
-  const id = Number(req.params.id);
-
-  if (!Number.isSafeInteger(id) || id <= 0) {
+async function getGoalId(req, res) {
+  const id = req.params.id;
+  if (!id || id.length !== 24) {
     res.status(400).json({
       success: false,
       message: "Invalid goal ID.",
     });
     return null;
   }
-
   return id;
 }
 
@@ -25,16 +22,10 @@ function validDate(value) {
   if (value === "" || value === null || value === undefined) {
     return true;
   }
-
-  if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value)
-  ) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return false;
   }
-
   const parsed = new Date(value + "T00:00:00Z");
-
   return (
     Number.isFinite(parsed.getTime()) &&
     parsed.toISOString().slice(0, 10) === value
@@ -61,14 +52,10 @@ function validGoal(name, target, saved, deadline, color, category = "Savings") {
   );
 }
 
-// GET only this user's goals
-router.get("/", (req, res) => {
+router.get("/", async (req, res) => {
   try {
-    const goals = db.prepare(`
-      SELECT * FROM goals
-      WHERE user_id = ?
-      ORDER BY id DESC
-    `).all(req.user.id);
+    const rawGoals = await Goal.find({ user_id: req.user.id }).sort({ _id: -1 }).lean();
+    const goals = rawGoals.map((g) => ({ ...g, id: g._id.toString() }));
 
     return res.json({
       success: true,
@@ -76,7 +63,6 @@ router.get("/", (req, res) => {
     });
   } catch (error) {
     console.error("Fetch goals error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to retrieve goals.",
@@ -84,8 +70,7 @@ router.get("/", (req, res) => {
   }
 });
 
-// ADD a goal
-router.post("/", (req, res) => {
+router.post("/", async (req, res) => {
   try {
     const {
       name,
@@ -103,25 +88,18 @@ router.post("/", (req, res) => {
       });
     }
 
-    const result = db.prepare(`
-      INSERT INTO goals (
-        name, category, target, saved, deadline, color, user_id
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      name.trim(),
-      category.trim() || "Savings",
+    const created = await Goal.create({
+      name: name.trim(),
+      category: category.trim() || "Savings",
       target,
       saved,
       deadline,
-      color,
-      req.user.id
-    );
+      color: color || "#10d990",
+      user_id: req.user.id,
+    });
 
-    const goal = db.prepare(`
-      SELECT * FROM goals
-      WHERE id = ? AND user_id = ?
-    `).get(result.lastInsertRowid, req.user.id);
+    const goal = created.toJSON();
+    goal.id = goal._id.toString();
 
     return res.status(201).json({
       success: true,
@@ -130,7 +108,6 @@ router.post("/", (req, res) => {
     });
   } catch (error) {
     console.error("Create goal error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to create goal.",
@@ -138,16 +115,12 @@ router.post("/", (req, res) => {
   }
 });
 
-// UPDATE only this user's goal
-router.put("/:id", (req, res) => {
+router.put("/:id", async (req, res) => {
   try {
-    const id = getGoalId(req, res);
+    const id = await getGoalId(req, res);
     if (id === null) return;
 
-    const existingGoal = db.prepare(`
-      SELECT * FROM goals
-      WHERE id = ? AND user_id = ?
-    `).get(id, req.user.id);
+    const existingGoal = await Goal.findOne({ _id: id, user_id: req.user.id }).lean();
 
     if (!existingGoal) {
       return res.status(404).json({
@@ -156,14 +129,7 @@ router.put("/:id", (req, res) => {
       });
     }
 
-    const {
-      name,
-      category,
-      target,
-      saved,
-      deadline,
-      color,
-    } = req.body || {};
+    const { name, category, target, saved, deadline, color } = req.body || {};
 
     const updatedName = name ?? existingGoal.name;
     const updatedCategory = category ?? existingGoal.category ?? "Savings";
@@ -188,25 +154,21 @@ router.put("/:id", (req, res) => {
       });
     }
 
-    db.prepare(`
-      UPDATE goals
-      SET name = ?, category = ?, target = ?, saved = ?, deadline = ?, color = ?
-      WHERE id = ? AND user_id = ?
-    `).run(
-      updatedName.trim(),
-      updatedCategory.trim() || "Savings",
-      updatedTarget,
-      updatedSaved,
-      updatedDeadline,
-      updatedColor,
-      id,
-      req.user.id
+    const updated = await Goal.findOneAndUpdate(
+      { _id: id, user_id: req.user.id },
+      {
+        name: updatedName.trim(),
+        category: updatedCategory.trim() || "Savings",
+        target: updatedTarget,
+        saved: updatedSaved,
+        deadline: updatedDeadline,
+        color: updatedColor,
+      },
+      { new: true }
     );
 
-    const goal = db.prepare(`
-      SELECT * FROM goals
-      WHERE id = ? AND user_id = ?
-    `).get(id, req.user.id);
+    const goal = updated.toJSON();
+    goal.id = goal._id.toString();
 
     return res.json({
       success: true,
@@ -215,7 +177,6 @@ router.put("/:id", (req, res) => {
     });
   } catch (error) {
     console.error("Update goal error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to update goal.",
@@ -223,18 +184,14 @@ router.put("/:id", (req, res) => {
   }
 });
 
-// DELETE only this user's goal
-router.delete("/:id", (req, res) => {
+router.delete("/:id", async (req, res) => {
   try {
-    const id = getGoalId(req, res);
+    const id = await getGoalId(req, res);
     if (id === null) return;
 
-    const result = db.prepare(`
-      DELETE FROM goals
-      WHERE id = ? AND user_id = ?
-    `).run(id, req.user.id);
+    const deleted = await Goal.findOneAndDelete({ _id: id, user_id: req.user.id });
 
-    if (result.changes === 0) {
+    if (!deleted) {
       return res.status(404).json({
         success: false,
         message: "Goal not found.",
@@ -247,7 +204,6 @@ router.delete("/:id", (req, res) => {
     });
   } catch (error) {
     console.error("Delete goal error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to delete goal.",

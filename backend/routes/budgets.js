@@ -1,31 +1,25 @@
-
 const express = require("express");
 const router = express.Router();
 
-const db = require("../database");
+const Budget = require("../models/Budget");
 const authenticateToken = require("../middleware/auth");
 
 router.use(authenticateToken);
 
-// Validate budget ID
-function getBudgetId(req, res) {
-  const id = Number(req.params.id);
-
-  if (!Number.isSafeInteger(id) || id <= 0) {
+async function getBudgetId(req, res) {
+  const id = req.params.id;
+  if (!id || id.length !== 24) {
     res.status(400).json({
       success: false,
       message: "Invalid budget ID.",
     });
     return null;
   }
-
   return id;
 }
 
-// Validate budget input
 function validateBudget(data, requireSpent = false) {
   const { name, category, limit, spent } = data;
-
   if (
     typeof name !== "string" ||
     !name.trim() ||
@@ -43,18 +37,13 @@ function validateBudget(data, requireSpent = false) {
   ) {
     return false;
   }
-
   return true;
 }
 
-// GET: Retrieve only this user's budgets
-router.get("/", (req, res) => {
+router.get("/", async (req, res) => {
   try {
-    const budgets = db.prepare(`
-      SELECT * FROM budgets
-      WHERE user_id = ?
-      ORDER BY id DESC
-    `).all(req.user.id);
+    const rawBudgets = await Budget.find({ user_id: req.user.id }).sort({ _id: -1 }).lean();
+    const budgets = rawBudgets.map((b) => ({ ...b, id: b._id.toString() }));
 
     return res.json({
       success: true,
@@ -62,7 +51,6 @@ router.get("/", (req, res) => {
     });
   } catch (error) {
     console.error("Fetch budgets error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to retrieve budgets.",
@@ -70,8 +58,7 @@ router.get("/", (req, res) => {
   }
 });
 
-// POST: Add a new budget
-router.post("/", (req, res) => {
+router.post("/", async (req, res) => {
   try {
     const { name, category, limit, spent } = req.body || {};
 
@@ -82,21 +69,16 @@ router.post("/", (req, res) => {
       });
     }
 
-    const result = db.prepare(`
-      INSERT INTO budgets (name, category, limit_amount, spent, user_id)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(
-      name.trim(),
-      category?.trim() || "Other",
-      limit,
-      spent ?? 0,
-      req.user.id
-    );
+    const created = await Budget.create({
+      name: name.trim(),
+      category: category?.trim() || "Other",
+      limit_amount: limit,
+      spent: spent ?? 0,
+      user_id: req.user.id,
+    });
 
-    const budget = db.prepare(`
-      SELECT * FROM budgets
-      WHERE id = ? AND user_id = ?
-    `).get(result.lastInsertRowid, req.user.id);
+    const budget = created.toJSON();
+    budget.id = budget._id.toString();
 
     return res.status(201).json({
       success: true,
@@ -105,7 +87,6 @@ router.post("/", (req, res) => {
     });
   } catch (error) {
     console.error("Create budget error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to create budget.",
@@ -113,10 +94,9 @@ router.post("/", (req, res) => {
   }
 });
 
-// PUT: Update only this user's budget
-router.put("/:id", (req, res) => {
+router.put("/:id", async (req, res) => {
   try {
-    const id = getBudgetId(req, res);
+    const id = await getBudgetId(req, res);
     if (id === null) return;
 
     const { name, category, limit, spent } = req.body || {};
@@ -128,30 +108,26 @@ router.put("/:id", (req, res) => {
       });
     }
 
-    const result = db.prepare(`
-      UPDATE budgets
-      SET name = ?, category = ?, limit_amount = ?, spent = ?
-      WHERE id = ? AND user_id = ?
-    `).run(
-      name.trim(),
-      category?.trim() || "Other",
-      limit,
-      spent,
-      id,
-      req.user.id
+    const updated = await Budget.findOneAndUpdate(
+      { _id: id, user_id: req.user.id },
+      {
+        name: name.trim(),
+        category: category?.trim() || "Other",
+        limit_amount: limit,
+        spent: spent,
+      },
+      { new: true }
     );
 
-    if (result.changes === 0) {
+    if (!updated) {
       return res.status(404).json({
         success: false,
         message: "Budget not found.",
       });
     }
 
-    const budget = db.prepare(`
-      SELECT * FROM budgets
-      WHERE id = ? AND user_id = ?
-    `).get(id, req.user.id);
+    const budget = updated.toJSON();
+    budget.id = budget._id.toString();
 
     return res.json({
       success: true,
@@ -160,7 +136,6 @@ router.put("/:id", (req, res) => {
     });
   } catch (error) {
     console.error("Update budget error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to update budget.",
@@ -168,18 +143,14 @@ router.put("/:id", (req, res) => {
   }
 });
 
-// DELETE: Remove only this user's budget
-router.delete("/:id", (req, res) => {
+router.delete("/:id", async (req, res) => {
   try {
-    const id = getBudgetId(req, res);
+    const id = await getBudgetId(req, res);
     if (id === null) return;
 
-    const result = db.prepare(`
-      DELETE FROM budgets
-      WHERE id = ? AND user_id = ?
-    `).run(id, req.user.id);
+    const deleted = await Budget.findOneAndDelete({ _id: id, user_id: req.user.id });
 
-    if (result.changes === 0) {
+    if (!deleted) {
       return res.status(404).json({
         success: false,
         message: "Budget not found.",
@@ -192,7 +163,6 @@ router.delete("/:id", (req, res) => {
     });
   } catch (error) {
     console.error("Delete budget error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to delete budget.",

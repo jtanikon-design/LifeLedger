@@ -1,8 +1,7 @@
-
 const express = require("express");
 const router = express.Router();
 
-const db = require("../database");
+const Transaction = require("../models/Transaction");
 const authenticateToken = require("../middleware/auth");
 
 router.use(authenticateToken);
@@ -21,7 +20,7 @@ function addIntervalToIsoDate(isoDate, interval) {
     return dt.toISOString().slice(0, 10);
   }
   if (interval === "monthly") {
-    const targetMonthIndex = m; // m is 1-based, so +1 month is index m
+    const targetMonthIndex = m;
     const targetYear = y + Math.floor(targetMonthIndex / 12);
     const normalizedMonth = targetMonthIndex % 12;
     const lastDayOfTarget = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
@@ -32,79 +31,70 @@ function addIntervalToIsoDate(isoDate, interval) {
   return null;
 }
 
-// Automatically materialize due recurring entries up to today (max 12 catch-up entries per template)
-function materializeRecurringTransactions(userId) {
+async function materializeRecurringTransactions(userId) {
   const todayIso = new Date().toISOString().slice(0, 10);
-  const templates = db
-    .prepare(
-      `SELECT * FROM transactions
-       WHERE user_id = ?
-         AND is_recurring = 1
-         AND recurrence_interval IN ('weekly', 'monthly')
-         AND recurring_source_id IS NULL`
-    )
-    .all(userId);
+  const templates = await Transaction.find({
+    user_id: userId,
+    is_recurring: true,
+    recurrence_interval: { $in: ["weekly", "monthly"] },
+    recurring_source_id: null,
+  }).lean();
 
   if (templates.length === 0) return;
 
-  const latestChildStmt = db.prepare(
-    `SELECT MAX(date) AS latestDate FROM transactions
-     WHERE user_id = ? AND recurring_source_id = ?`
-  );
-  const existsStmt = db.prepare(
-    `SELECT id FROM transactions
-     WHERE user_id = ? AND (id = ? OR recurring_source_id = ?) AND date = ?
-     LIMIT 1`
-  );
-  const insertStmt = db.prepare(
-    `INSERT INTO transactions
-     (title, amount, type, category, date, user_id, is_recurring, recurrence_interval, recurring_source_id)
-     VALUES (?, ?, ?, ?, ?, ?, 0, 'none', ?)`
-  );
+  for (const tpl of templates) {
+    const latestChild = await Transaction.findOne({
+      user_id: userId,
+      recurring_source_id: tpl._id,
+    })
+      .sort({ date: -1 })
+      .lean();
 
-  const runMaterialization = db.transaction(() => {
-    for (const tpl of templates) {
-      const latestRow = latestChildStmt.get(userId, tpl.id);
-      let cursor = latestRow?.latestDate && latestRow.latestDate > tpl.date
-        ? latestRow.latestDate
+    let cursor =
+      latestChild?.date && latestChild.date > tpl.date
+        ? latestChild.date
         : tpl.date;
 
-      let safety = 0;
-      while (safety < 12) {
-        const nextDate = addIntervalToIsoDate(cursor, tpl.recurrence_interval);
-        if (!nextDate || nextDate > todayIso) break;
+    let safety = 0;
+    while (safety < 12) {
+      const nextDate = addIntervalToIsoDate(cursor, tpl.recurrence_interval);
+      if (!nextDate || nextDate > todayIso) break;
 
-        const alreadyExists = existsStmt.get(userId, tpl.id, tpl.id, nextDate);
-        if (!alreadyExists) {
-          insertStmt.run(
-            tpl.title,
-            tpl.amount,
-            tpl.type,
-            tpl.category || "Other",
-            nextDate,
-            userId,
-            tpl.id
-          );
-        }
-        cursor = nextDate;
-        safety++;
+      const alreadyExists = await Transaction.findOne({
+        user_id: userId,
+        $or: [{ _id: tpl._id }, { recurring_source_id: tpl._id }],
+        date: nextDate,
+      }).lean();
+
+      if (!alreadyExists) {
+        await Transaction.create({
+          title: tpl.title,
+          amount: tpl.amount,
+          type: tpl.type,
+          category: tpl.category || "Other",
+          date: nextDate,
+          user_id: userId,
+          is_recurring: false,
+          recurrence_interval: "none",
+          recurring_source_id: tpl._id,
+        });
       }
+      cursor = nextDate;
+      safety++;
     }
-  });
-
-  runMaterialization();
+  }
 }
 
-// GET: Retrieve only the logged-in user's transactions
-router.get("/", (req, res) => {
+// GET
+router.get("/", async (req, res) => {
   try {
-    materializeRecurringTransactions(req.user.id);
+    await materializeRecurringTransactions(req.user.id);
 
-    const transactions = db.prepare(`
-      SELECT * FROM transactions
-      WHERE user_id = ?
-      ORDER BY date DESC, id DESC
-    `).all(req.user.id);
+    const rawTx = await Transaction.find({ user_id: req.user.id })
+      .sort({ date: -1, _id: -1 })
+      .lean();
+
+    const transactions = rawTx.map((t) => ({ ...t, id: t._id.toString() }));
 
     return res.json({
       success: true,
@@ -112,7 +102,6 @@ router.get("/", (req, res) => {
     });
   } catch (error) {
     console.error("Fetch transactions error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to retrieve transactions.",
@@ -120,8 +109,8 @@ router.get("/", (req, res) => {
   }
 });
 
-// POST: Add a transaction for the logged-in user
-router.post("/", (req, res) => {
+// POST
+router.post("/", async (req, res) => {
   try {
     const {
       title,
@@ -155,29 +144,26 @@ router.post("/", (req, res) => {
     }
 
     const cleanInterval = normalizeRecurrenceInterval(recurrenceInterval);
-    const recurringFlag = Boolean(isRecurring) || cleanInterval !== "none" ? 1 : 0;
-    const finalInterval = recurringFlag ? (cleanInterval === "none" ? "monthly" : cleanInterval) : "none";
+    const recurringFlag = Boolean(isRecurring) || cleanInterval !== "none";
+    const finalInterval = recurringFlag
+      ? cleanInterval === "none"
+        ? "monthly"
+        : cleanInterval
+      : "none";
 
-    const result = db.prepare(`
-      INSERT INTO transactions (
-        title, amount, type, category, date, user_id, is_recurring, recurrence_interval
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      title.trim(),
+    const created = await Transaction.create({
+      title: title.trim(),
       amount,
       type,
-      category?.trim() || "Other",
+      category: category?.trim() || "Other",
       date,
-      req.user.id,
-      recurringFlag,
-      finalInterval
-    );
+      user_id: req.user.id,
+      is_recurring: recurringFlag,
+      recurrence_interval: finalInterval,
+    });
 
-    const transaction = db.prepare(`
-      SELECT * FROM transactions
-      WHERE id = ? AND user_id = ?
-    `).get(result.lastInsertRowid, req.user.id);
+    const transaction = created.toJSON();
+    transaction.id = transaction._id.toString();
 
     return res.status(201).json({
       success: true,
@@ -186,7 +172,6 @@ router.post("/", (req, res) => {
     });
   } catch (error) {
     console.error("Create transaction error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to create transaction.",
@@ -194,8 +179,8 @@ router.post("/", (req, res) => {
   }
 });
 
-// POST: Bulk import transactions from Bank CSV with automatic duplicate skipping
-router.post("/bulk", (req, res) => {
+// POST /bulk
+router.post("/bulk", async (req, res) => {
   try {
     const rows = Array.isArray(req.body?.rows)
       ? req.body.rows
@@ -208,81 +193,65 @@ router.post("/bulk", (req, res) => {
       });
     }
 
-    const insertStmt = db.prepare(`
-      INSERT INTO transactions (title, amount, type, category, date, user_id)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-
-    const duplicateStmt = db.prepare(`
-      SELECT id FROM transactions
-      WHERE user_id = ? AND lower(title) = lower(?) AND amount = ? AND type = ? AND date = ?
-      LIMIT 1
-    `);
-
     let importedCount = 0;
     let skippedDuplicates = 0;
     let invalidCount = 0;
 
-    const runImport = db.transaction(() => {
-      for (const row of rows) {
-        const title = typeof row?.title === "string" ? row.title.trim() : "";
-        const amount = Number(row?.amount);
-        const type = row?.type === "income" ? "income" : "expense";
-        const category =
-          typeof row?.category === "string" && row.category.trim()
-            ? row.category.trim().slice(0, 100)
-            : "Other";
-        const date = typeof row?.date === "string" ? row.date.trim() : "";
+    for (const row of rows) {
+      const title = typeof row?.title === "string" ? row.title.trim() : "";
+      const amount = Number(row?.amount);
+      const type = row?.type === "income" ? "income" : "expense";
+      const category =
+        typeof row?.category === "string" && row.category.trim()
+          ? row.category.trim().slice(0, 100)
+          : "Other";
+      const date = typeof row?.date === "string" ? row.date.trim() : "";
 
-        const validDate =
-          /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-          Number.isFinite(Date.parse(date + "T00:00:00Z")) &&
-          new Date(date + "T00:00:00Z").toISOString().slice(0, 10) === date;
+      const validDate =
+        /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+        Number.isFinite(Date.parse(date + "T00:00:00Z")) &&
+        new Date(date + "T00:00:00Z").toISOString().slice(0, 10) === date;
 
-        if (
-          !title ||
-          title.length > 150 ||
-          !Number.isFinite(amount) ||
-          amount <= 0 ||
-          !validDate
-        ) {
-          invalidCount++;
-          continue;
-        }
-
-        const roundedAmount = Math.round(amount * 100) / 100;
-        const exists = duplicateStmt.get(
-          req.user.id,
-          title,
-          roundedAmount,
-          type,
-          date
-        );
-
-        if (exists) {
-          skippedDuplicates++;
-          continue;
-        }
-
-        insertStmt.run(
-          title,
-          roundedAmount,
-          type,
-          category,
-          date,
-          req.user.id
-        );
-        importedCount++;
+      if (
+        !title ||
+        title.length > 150 ||
+        !Number.isFinite(amount) ||
+        amount <= 0 ||
+        !validDate
+      ) {
+        invalidCount++;
+        continue;
       }
-    });
 
-    runImport();
+      const roundedAmount = Math.round(amount * 100) / 100;
+      const exists = await Transaction.findOne({
+        user_id: req.user.id,
+        title: { $regex: new RegExp(`^${title}$`, "i") },
+        amount: roundedAmount,
+        type,
+        date,
+      }).lean();
 
-    const transactions = db
-      .prepare(
-        `SELECT * FROM transactions WHERE user_id = ? ORDER BY date DESC, id DESC`
-      )
-      .all(req.user.id);
+      if (exists) {
+        skippedDuplicates++;
+        continue;
+      }
+
+      await Transaction.create({
+        title,
+        amount: roundedAmount,
+        type,
+        category,
+        date,
+        user_id: req.user.id,
+      });
+      importedCount++;
+    }
+
+    const rawTx = await Transaction.find({ user_id: req.user.id })
+      .sort({ date: -1, _id: -1 })
+      .lean();
+    const transactions = rawTx.map((t) => ({ ...t, id: t._id.toString() }));
 
     return res.status(201).json({
       success: true,
@@ -300,12 +269,12 @@ router.post("/bulk", (req, res) => {
   }
 });
 
-// PUT: Update only the logged-in user's transaction
-router.put("/:id", (req, res) => {
+// PUT
+router.put("/:id", async (req, res) => {
   try {
-    const transactionId = Number(req.params.id);
+    const transactionId = req.params.id;
 
-    if (!Number.isSafeInteger(transactionId) || transactionId <= 0) {
+    if (!transactionId || transactionId.length !== 24) {
       return res.status(400).json({
         success: false,
         message: "Invalid transaction ID.",
@@ -344,36 +313,36 @@ router.put("/:id", (req, res) => {
     }
 
     const cleanInterval = normalizeRecurrenceInterval(recurrenceInterval);
-    const recurringFlag = Boolean(isRecurring) || cleanInterval !== "none" ? 1 : 0;
-    const finalInterval = recurringFlag ? (cleanInterval === "none" ? "monthly" : cleanInterval) : "none";
+    const recurringFlag = Boolean(isRecurring) || cleanInterval !== "none";
+    const finalInterval = recurringFlag
+      ? cleanInterval === "none"
+        ? "monthly"
+        : cleanInterval
+      : "none";
 
-    const result = db.prepare(`
-      UPDATE transactions
-      SET title = ?, amount = ?, type = ?, category = ?, date = ?, is_recurring = ?, recurrence_interval = ?
-      WHERE id = ? AND user_id = ?
-    `).run(
-      title.trim(),
-      amount,
-      type,
-      category?.trim() || "Other",
-      date,
-      recurringFlag,
-      finalInterval,
-      transactionId,
-      req.user.id
+    const updated = await Transaction.findOneAndUpdate(
+      { _id: transactionId, user_id: req.user.id },
+      {
+        title: title.trim(),
+        amount,
+        type,
+        category: category?.trim() || "Other",
+        date,
+        is_recurring: recurringFlag,
+        recurrence_interval: finalInterval,
+      },
+      { new: true }
     );
 
-    if (result.changes === 0) {
+    if (!updated) {
       return res.status(404).json({
         success: false,
         message: "Transaction not found.",
       });
     }
 
-    const transaction = db.prepare(`
-      SELECT * FROM transactions
-      WHERE id = ? AND user_id = ?
-    `).get(transactionId, req.user.id);
+    const transaction = updated.toJSON();
+    transaction.id = transaction._id.toString();
 
     return res.json({
       success: true,
@@ -382,7 +351,6 @@ router.put("/:id", (req, res) => {
     });
   } catch (error) {
     console.error("Update transaction error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to update transaction.",
@@ -390,24 +358,24 @@ router.put("/:id", (req, res) => {
   }
 });
 
-// DELETE: Delete only the logged-in user's transaction
-router.delete("/:id", (req, res) => {
+// DELETE
+router.delete("/:id", async (req, res) => {
   try {
-    const transactionId = Number(req.params.id);
+    const transactionId = req.params.id;
 
-    if (!Number.isSafeInteger(transactionId) || transactionId <= 0) {
+    if (!transactionId || transactionId.length !== 24) {
       return res.status(400).json({
         success: false,
         message: "Invalid transaction ID.",
       });
     }
 
-    const result = db.prepare(`
-      DELETE FROM transactions
-      WHERE id = ? AND user_id = ?
-    `).run(transactionId, req.user.id);
+    const deleted = await Transaction.findOneAndDelete({
+      _id: transactionId,
+      user_id: req.user.id,
+    });
 
-    if (result.changes === 0) {
+    if (!deleted) {
       return res.status(404).json({
         success: false,
         message: "Transaction not found.",
@@ -420,7 +388,6 @@ router.delete("/:id", (req, res) => {
     });
   } catch (error) {
     console.error("Delete transaction error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to delete transaction.",

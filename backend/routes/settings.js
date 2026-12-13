@@ -1,33 +1,33 @@
-
 const express = require("express");
 const jwt = require("jsonwebtoken");
-const db = require("../database");
 const authenticateToken = require("../middleware/auth");
 const { classifyUserProfile } = require("../ml/personaModel");
 
-const router = express.Router();
+const User = require("../models/User");
+const Profile = require("../models/Profile");
+const Preferences = require("../models/Preferences");
+const Transaction = require("../models/Transaction");
+const Budget = require("../models/Budget");
+const Goal = require("../models/Goal");
+const GroupExpense = require("../models/GroupExpense");
+const FinancialHealthHistory = require("../models/FinancialHealthHistory");
 
+const router = express.Router();
 router.use(authenticateToken);
 
 const defaultPreferences = {
-  currency: "INR",
+  currency: "USD",
   theme: "dark",
   lifestyle_mode: "individual",
-  notifications: 1,
-  budget_alerts: 1,
-  goal_alerts: 1,
-  weekly_report: 0,
+  notifications: true,
+  budget_alerts: true,
+  goal_alerts: true,
+  weekly_report: false,
   curated_profile: null,
-  survey_completed: 0,
+  survey_completed: false,
 };
 
-const allowedLifestyleModes = [
-  "individual",
-  "student",
-  "family",
-  "bachelorette",
-];
-
+const allowedLifestyleModes = ["individual", "student", "family", "bachelorette"];
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const CURRENCY_RATES_FROM_USD = {
@@ -37,7 +37,7 @@ const CURRENCY_RATES_FROM_USD = {
   GBP: 0.79,
 };
 
-function convertUserMonetaryData(userId, fromCurrency, toCurrency) {
+async function convertUserMonetaryData(userId, fromCurrency, toCurrency) {
   if (!fromCurrency || !toCurrency || fromCurrency === toCurrency) {
     return false;
   }
@@ -47,69 +47,53 @@ function convertUserMonetaryData(userId, fromCurrency, toCurrency) {
 
   const factor = toRate / fromRate;
 
-  const runConversion = db.transaction(() => {
-    db.prepare(
-      `UPDATE transactions
-       SET amount = ROUND(amount * ?, 2)
-       WHERE user_id = ?`
-    ).run(factor, userId);
+  const transactions = await Transaction.find({ user_id: userId });
+  for (const t of transactions) {
+    t.amount = Math.round(t.amount * factor * 100) / 100;
+    await t.save();
+  }
 
-    db.prepare(
-      `UPDATE budgets
-       SET limit_amount = ROUND(limit_amount * ?, 2),
-           spent = ROUND(spent * ?, 2)
-       WHERE user_id = ?`
-    ).run(factor, factor, userId);
+  const budgets = await Budget.find({ user_id: userId });
+  for (const b of budgets) {
+    b.limit_amount = Math.round(b.limit_amount * factor * 100) / 100;
+    b.spent = Math.round(b.spent * factor * 100) / 100;
+    await b.save();
+  }
 
-    db.prepare(
-      `UPDATE goals
-       SET target = ROUND(target * ?, 2),
-           saved = ROUND(saved * ?, 2)
-       WHERE user_id = ?`
-    ).run(factor, factor, userId);
+  const goals = await Goal.find({ user_id: userId });
+  for (const g of goals) {
+    g.target = Math.round(g.target * factor * 100) / 100;
+    g.saved = Math.round(g.saved * factor * 100) / 100;
+    await g.save();
+  }
 
-    db.prepare(
-      `UPDATE group_expenses
-       SET amount = ROUND(amount * ?, 2)
-       WHERE user_id = ?`
-    ).run(factor, userId);
-
-    const expensesWithShares = db
-      .prepare(
-        `SELECT id, split_shares FROM group_expenses
-         WHERE user_id = ? AND split_shares IS NOT NULL AND split_shares != ''`
-      )
-      .all(userId);
-    const updateShareStmt = db.prepare(
-      `UPDATE group_expenses SET split_shares = ? WHERE id = ? AND user_id = ?`
-    );
-    for (const row of expensesWithShares) {
-      try {
-        const parsed = JSON.parse(row.split_shares);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          const scaled = {};
-          for (const [memberId, val] of Object.entries(parsed)) {
-            const num = Number(val);
-            if (Number.isFinite(num) && num >= 0) {
-              scaled[memberId] = Math.round(num * factor * 100) / 100;
-            }
-          }
-          updateShareStmt.run(JSON.stringify(scaled), row.id, userId);
+  const groupExpenses = await GroupExpense.find({ user_id: userId });
+  for (const ge of groupExpenses) {
+    ge.amount = Math.round(ge.amount * factor * 100) / 100;
+    if (
+      ge.split_shares &&
+      typeof ge.split_shares === "object" &&
+      !Array.isArray(ge.split_shares)
+    ) {
+      const scaled = {};
+      for (const [memberId, val] of Object.entries(ge.split_shares)) {
+        const num = Number(val);
+        if (Number.isFinite(num) && num >= 0) {
+          scaled[memberId] = Math.round(num * factor * 100) / 100;
         }
-      } catch {
-        // ignore malformed split_shares
       }
+      ge.split_shares = scaled;
     }
+    await ge.save();
+  }
 
-    db.prepare(
-      `UPDATE financial_health_history
-       SET monthly_income = ROUND(monthly_income * ?, 2),
-           monthly_expenses = ROUND(monthly_expenses * ?, 2)
-       WHERE user_id = ?`
-    ).run(factor, factor, userId);
-  });
+  const healthHistories = await FinancialHealthHistory.find({ user_id: userId });
+  for (const hh of healthHistories) {
+    hh.monthly_income = Math.round(hh.monthly_income * factor * 100) / 100;
+    hh.monthly_expenses = Math.round(hh.monthly_expenses * factor * 100) / 100;
+    await hh.save();
+  }
 
-  runConversion();
   return true;
 }
 
@@ -119,90 +103,68 @@ function formatPreferences(preferences) {
     : "individual";
 
   let curatedProfile = null;
-  if (typeof preferences.curated_profile === "string" && preferences.curated_profile.trim()) {
+  if (
+    typeof preferences.curated_profile === "string" &&
+    preferences.curated_profile.trim()
+  ) {
     try {
       curatedProfile = JSON.parse(preferences.curated_profile);
     } catch {
       curatedProfile = null;
     }
-  } else if (preferences.curated_profile && typeof preferences.curated_profile === "object") {
+  } else if (
+    preferences.curated_profile &&
+    typeof preferences.curated_profile === "object"
+  ) {
     curatedProfile = preferences.curated_profile;
   }
 
   return {
     ...preferences,
     lifestyle_mode: mode,
+    lifestyleMode: mode,
     notifications: Boolean(preferences.notifications),
     budget_alerts: Boolean(preferences.budget_alerts),
     goal_alerts: Boolean(preferences.goal_alerts),
     weekly_report: Boolean(preferences.weekly_report),
     curated_profile: curatedProfile,
+    curatedProfile: curatedProfile,
     survey_completed: Boolean(preferences.survey_completed),
   };
 }
 
-function toDatabaseBoolean(value) {
-  if (value === true || value === 1) return 1;
-  if (value === false || value === 0) return 0;
-  return null;
-}
-
-// GET PROFILE
-router.get("/profile", (req, res) => {
+router.get("/profile", async (req, res) => {
   try {
-    const profile = db.prepare(`
-      SELECT name, email
-      FROM profiles
-      WHERE user_id = ?
-    `).get(req.user.id);
-
+    const profile = await Profile.findOne({ user_id: req.user.id })
+      .select("name email -_id")
+      .lean();
     if (profile) {
-      return res.json({
-        success: true,
-        profile,
-      });
+      return res.json({ success: true, profile });
     }
-
-    const user = db.prepare(`
-      SELECT name, email
-      FROM users
-      WHERE id = ?
-    `).get(req.user.id);
-
+    const user = await User.findById(req.user.id)
+      .select("name email -_id")
+      .lean();
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User account not found.",
-      });
+      return res
+        .status(404)
+        .json({ success: false, message: "User account not found." });
     }
-
-    return res.json({
-      success: true,
-      profile: user,
-    });
+    return res.json({ success: true, profile: user });
   } catch (error) {
     console.error("Fetch profile error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Unable to retrieve profile.",
-    });
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to retrieve profile." });
   }
 });
 
-// UPDATE PROFILE
-router.put("/profile", (req, res) => {
+router.put("/profile", async (req, res) => {
   try {
     const { name, email } = req.body || {};
-
-    if (
-      typeof name !== "string" ||
-      typeof email !== "string"
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Name and email are required.",
-      });
+    if (typeof name !== "string" || typeof email !== "string") {
+      return res
+        .status(400)
+        .json({ success: false, message: "Name and email are required." });
     }
 
     const cleanName = name.trim();
@@ -214,47 +176,40 @@ router.put("/profile", (req, res) => {
       cleanEmail.length > 254 ||
       !emailRegex.test(cleanEmail)
     ) {
-      return res.status(400).json({
-        success: false,
-        message: "Please enter a valid name and email.",
-      });
+      return res
+        .status(400)
+        .json({ success: false, message: "Please enter a valid name and email." });
     }
 
-    const updateProfile = db.transaction(() => {
-      const result = db.prepare(`
-        UPDATE users
-        SET name = ?, email = ?
-        WHERE id = ?
-      `).run(cleanName, cleanEmail, req.user.id);
-
-      if (result.changes === 0) {
-        return null;
-      }
-
-      db.prepare(`
-        INSERT INTO profiles (name, email, user_id)
-        VALUES (?, ?, ?)
-        ON CONFLICT(user_id) DO UPDATE SET
-          name = excluded.name,
-          email = excluded.email
-      `).run(cleanName, cleanEmail, req.user.id);
-
-      return db.prepare(`
-        SELECT name, email
-        FROM profiles
-        WHERE user_id = ?
-      `).get(req.user.id);
-    });
-
-    const profile = updateProfile();
-
-    if (!profile) {
-      return res.status(404).json({
-        success: false,
-        message: "User account not found.",
-      });
+    const existingEmailUser = await User.findOne({
+      email: cleanEmail,
+      _id: { $ne: req.user.id },
+    }).lean();
+    if (existingEmailUser) {
+      return res
+        .status(409)
+        .json({ success: false, message: "This email is already in use." });
     }
 
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user.id,
+      { name: cleanName, email: cleanEmail },
+      { new: true }
+    );
+
+    if (!updatedUser) {
+      return res
+        .status(404)
+        .json({ success: false, message: "User account not found." });
+    }
+
+    await Profile.findOneAndUpdate(
+      { user_id: req.user.id },
+      { name: cleanName, email: cleanEmail },
+      { upsert: true, new: true }
+    );
+
+    const profile = { name: cleanName, email: cleanEmail };
     const refreshedToken = jwt.sign(
       { id: req.user.id, email: profile.email },
       process.env.JWT_SECRET,
@@ -268,51 +223,35 @@ router.put("/profile", (req, res) => {
       token: refreshedToken,
     });
   } catch (error) {
-    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
-      return res.status(409).json({
-        success: false,
-        message: "This email is already in use.",
-      });
-    }
-
     console.error("Update profile error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Unable to update profile.",
-    });
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to update profile." });
   }
 });
 
-// GET PREFERENCES
-router.get("/preferences", (req, res) => {
+router.get("/preferences", async (req, res) => {
   try {
-    const preferences = db.prepare(`
-      SELECT * FROM preferences
-      WHERE user_id = ?
-    `).get(req.user.id);
-
+    let pref = await Preferences.findOne({ user_id: req.user.id }).lean();
+    if (!pref) {
+      pref = defaultPreferences;
+    }
     return res.json({
       success: true,
-      preferences: formatPreferences(
-        preferences || defaultPreferences
-      ),
+      preferences: formatPreferences(pref),
     });
   } catch (error) {
     console.error("Fetch preferences error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Unable to retrieve preferences.",
-    });
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to retrieve preferences." });
   }
 });
 
-// UPDATE PREFERENCES
-router.put("/preferences", (req, res) => {
+router.put("/preferences", async (req, res) => {
   try {
     const {
-      currency = "INR",
+      currency = "USD",
       theme = "dark",
       lifestyleMode = "individual",
       notifications = true,
@@ -324,11 +263,6 @@ router.put("/preferences", (req, res) => {
     const allowedCurrencies = ["INR", "USD", "EUR", "GBP"];
     const allowedThemes = ["dark", "light"];
 
-    const notificationValue = toDatabaseBoolean(notifications);
-    const budgetValue = toDatabaseBoolean(budgetAlerts);
-    const goalValue = toDatabaseBoolean(goalAlerts);
-    const weeklyValue = toDatabaseBoolean(weeklyReport);
-
     if (
       typeof currency !== "string" ||
       !allowedCurrencies.includes(currency) ||
@@ -336,110 +270,79 @@ router.put("/preferences", (req, res) => {
       !allowedThemes.includes(theme) ||
       typeof lifestyleMode !== "string" ||
       !allowedLifestyleModes.includes(lifestyleMode) ||
-      notificationValue === null ||
-      budgetValue === null ||
-      goalValue === null ||
-      weeklyValue === null
+      typeof notifications !== "boolean" ||
+      typeof budgetAlerts !== "boolean" ||
+      typeof goalAlerts !== "boolean" ||
+      typeof weeklyReport !== "boolean"
     ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid preference settings.",
-      });
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid preference settings." });
     }
 
-    const existingPref = db
-      .prepare("SELECT currency FROM preferences WHERE user_id = ?")
-      .get(req.user.id);
+    const existingPref = await Preferences.findOne({ user_id: req.user.id }).lean();
     const previousCurrency = existingPref?.currency || null;
 
-    const currencyConverted = convertUserMonetaryData(
+    const currencyConverted = await convertUserMonetaryData(
       req.user.id,
       previousCurrency,
       currency
     );
 
-    db.prepare(`
-      INSERT INTO preferences (
+    const updatedPref = await Preferences.findOneAndUpdate(
+      { user_id: req.user.id },
+      {
         currency,
         theme,
-        lifestyle_mode,
+        lifestyle_mode: lifestyleMode,
         notifications,
-        budget_alerts,
-        goal_alerts,
-        weekly_report,
-        user_id
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET
-        currency = excluded.currency,
-        theme = excluded.theme,
-        lifestyle_mode = excluded.lifestyle_mode,
-        notifications = excluded.notifications,
-        budget_alerts = excluded.budget_alerts,
-        goal_alerts = excluded.goal_alerts,
-        weekly_report = excluded.weekly_report
-    `).run(
-      currency,
-      theme,
-      lifestyleMode,
-      notificationValue,
-      budgetValue,
-      goalValue,
-      weeklyValue,
-      req.user.id
-    );
-
-    const preferences = db.prepare(`
-      SELECT * FROM preferences
-      WHERE user_id = ?
-    `).get(req.user.id);
+        budget_alerts: budgetAlerts,
+        goal_alerts: goalAlerts,
+        weekly_report: weeklyReport,
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ).lean();
 
     return res.json({
       success: true,
       message: "Preferences updated successfully",
       currencyConverted,
-      preferences: formatPreferences(preferences),
+      preferences: formatPreferences(updatedPref),
     });
   } catch (error) {
     console.error("Update preferences error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Unable to update preferences.",
-    });
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to update preferences." });
   }
 });
 
-// POST /api/settings/survey
-// Runs the 12-feature ML classifier on survey answers + observed ledger behavior
-// and saves the curated workspace profile.
-router.post("/survey", (req, res) => {
+router.post("/survey", async (req, res) => {
   try {
     const { answers = {}, currency, skip = false } = req.body || {};
     const allowedCurrencies = ["INR", "USD", "EUR", "GBP"];
 
-    const existing = db
-      .prepare("SELECT * FROM preferences WHERE user_id = ?")
-      .get(req.user.id);
-
+    const existing = await Preferences.findOne({ user_id: req.user.id }).lean();
     const safeCurrency =
       typeof currency === "string" && allowedCurrencies.includes(currency)
         ? currency
         : existing?.currency || "USD";
 
     if (skip) {
-      db.prepare(`
-        INSERT INTO preferences (
-          currency, theme, lifestyle_mode, notifications, budget_alerts, goal_alerts, weekly_report, survey_completed, user_id
-        )
-        VALUES (?, 'dark', ?, 1, 1, 1, 0, 1, ?)
-        ON CONFLICT(user_id) DO UPDATE SET
-          survey_completed = 1
-      `).run(safeCurrency, existing?.lifestyle_mode || "individual", req.user.id);
-
-      const updated = db
-        .prepare("SELECT * FROM preferences WHERE user_id = ?")
-        .get(req.user.id);
+      const updated = await Preferences.findOneAndUpdate(
+        { user_id: req.user.id },
+        {
+          currency: safeCurrency,
+          theme: "dark",
+          lifestyle_mode: existing?.lifestyle_mode || "individual",
+          notifications: true,
+          budget_alerts: true,
+          goal_alerts: true,
+          weekly_report: false,
+          survey_completed: true,
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      ).lean();
 
       return res.json({
         success: true,
@@ -447,65 +350,42 @@ router.post("/survey", (req, res) => {
       });
     }
 
-    // Gather observed behavioral signals from user's own SQLite records
-    const txStats = db
-      .prepare(
-        `SELECT COUNT(*) AS txCount, AVG(CASE WHEN type = 'expense' THEN amount END) AS avgExpense
-         FROM transactions
-         WHERE user_id = ?`
-      )
-      .get(req.user.id);
+    const userTransactions = await Transaction.find({ user_id: req.user.id }).lean();
+    const txCount = userTransactions.length;
+    const expenseTx = userTransactions.filter((t) => t.type === "expense");
+    const avgExpense =
+      expenseTx.length > 0
+        ? expenseTx.reduce((sum, t) => sum + t.amount, 0) / expenseTx.length
+        : 0;
 
-    const splitStats = db
-      .prepare(
-        `SELECT COUNT(*) AS splitExpenseCount
-         FROM group_expenses
-         WHERE user_id = ? AND is_settlement = 0`
-      )
-      .get(req.user.id);
-
-    const curated = classifyUserProfile(answers, {
-      txCount: txStats?.txCount || 0,
-      avgExpense: txStats?.avgExpense || 0,
-      splitExpenseCount: splitStats?.splitExpenseCount || 0,
+    const groupExpenseCount = await GroupExpense.countDocuments({
+      user_id: req.user.id,
+      is_settlement: false,
     });
 
-    const currencyConverted = convertUserMonetaryData(
+    const curated = classifyUserProfile(answers, {
+      txCount,
+      avgExpense,
+      splitExpenseCount: groupExpenseCount,
+    });
+
+    const currencyConverted = await convertUserMonetaryData(
       req.user.id,
       existing?.currency || null,
       safeCurrency
     );
 
-    db.prepare(`
-      INSERT INTO preferences (
-        currency,
-        theme,
-        lifestyle_mode,
-        notifications,
-        budget_alerts,
-        goal_alerts,
-        weekly_report,
-        curated_profile,
-        survey_completed,
-        user_id
-      )
-      VALUES (?, 'dark', ?, 1, 1, 1, 0, ?, 1, ?)
-      ON CONFLICT(user_id) DO UPDATE SET
-        currency = excluded.currency,
-        theme = 'dark',
-        lifestyle_mode = excluded.lifestyle_mode,
-        curated_profile = excluded.curated_profile,
-        survey_completed = 1
-    `).run(
-      safeCurrency,
-      curated.lifestyleMode,
-      JSON.stringify(curated),
-      req.user.id
-    );
-
-    const updated = db
-      .prepare("SELECT * FROM preferences WHERE user_id = ?")
-      .get(req.user.id);
+    const updated = await Preferences.findOneAndUpdate(
+      { user_id: req.user.id },
+      {
+        currency: safeCurrency,
+        theme: "dark",
+        lifestyle_mode: curated.lifestyleMode,
+        curated_profile: curated,
+        survey_completed: true,
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ).lean();
 
     return res.json({
       success: true,
@@ -515,12 +395,10 @@ router.post("/survey", (req, res) => {
     });
   } catch (error) {
     console.error("ML survey analysis error:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Unable to analyze financial profile.",
-    });
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to analyze financial profile." });
   }
 });
 
 module.exports = router;
-

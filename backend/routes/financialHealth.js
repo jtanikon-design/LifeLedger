@@ -1,26 +1,20 @@
-
 const express = require("express");
 const router = express.Router();
 
-const db = require("../database");
+const FinancialHealthHistory = require("../models/FinancialHealthHistory");
 const authenticateToken = require("../middleware/auth");
 
 router.use(authenticateToken);
 
-// Validate month format: YYYY-MM
 function isValidMonth(month) {
   if (typeof month !== "string") return false;
-
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
     return false;
   }
-
   const year = Number(month.slice(0, 4));
-
   return year >= 2000 && year <= 2100;
 }
 
-// Validate score details
 function validateScore(data) {
   const {
     month,
@@ -66,15 +60,13 @@ function validateScore(data) {
   );
 }
 
-// GET: Retrieve this user's financial health history
-router.get("/", (req, res) => {
+router.get("/", async (req, res) => {
   try {
-    const history = db.prepare(`
-      SELECT *
-      FROM financial_health_history
-      WHERE user_id = ?
-      ORDER BY month DESC
-    `).all(req.user.id);
+    const rawHistory = await FinancialHealthHistory.find({ user_id: req.user.id })
+      .sort({ month: -1 })
+      .lean();
+
+    const history = rawHistory.map((h) => ({ ...h, id: h._id.toString() }));
 
     return res.json({
       success: true,
@@ -82,7 +74,6 @@ router.get("/", (req, res) => {
     });
   } catch (error) {
     console.error("Fetch financial health history error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to retrieve financial health history.",
@@ -90,8 +81,7 @@ router.get("/", (req, res) => {
   }
 });
 
-// POST: Save or update this user's monthly score
-router.post("/", (req, res) => {
+router.post("/", async (req, res) => {
   try {
     const data = req.body || {};
 
@@ -114,49 +104,24 @@ router.post("/", (req, res) => {
       savingsRate,
     } = data;
 
-    const result = db.prepare(`
-      INSERT INTO financial_health_history (
-        user_id,
-        month,
+    const updated = await FinancialHealthHistory.findOneAndUpdate(
+      { user_id: req.user.id, month },
+      {
         score,
-        savings_score,
-        cash_flow_score,
-        budget_score,
-        discipline_score,
-        monthly_income,
-        monthly_expenses,
-        savings_rate
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(user_id, month)
-      DO UPDATE SET
-        score = excluded.score,
-        savings_score = excluded.savings_score,
-        cash_flow_score = excluded.cash_flow_score,
-        budget_score = excluded.budget_score,
-        discipline_score = excluded.discipline_score,
-        monthly_income = excluded.monthly_income,
-        monthly_expenses = excluded.monthly_expenses,
-        savings_rate = excluded.savings_rate,
-        updated_at = CURRENT_TIMESTAMP
-    `).run(
-      req.user.id,
-      month,
-      score,
-      savingsScore,
-      cashFlowScore,
-      budgetScore,
-      disciplineScore,
-      monthlyIncome,
-      monthlyExpenses,
-      savingsRate
+        savings_score: savingsScore,
+        cash_flow_score: cashFlowScore,
+        budget_score: budgetScore,
+        discipline_score: disciplineScore,
+        monthly_income: monthlyIncome,
+        monthly_expenses: monthlyExpenses,
+        savings_rate: savingsRate,
+        updated_at: new Date(),
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
-    const record = db.prepare(`
-      SELECT *
-      FROM financial_health_history
-      WHERE user_id = ? AND month = ?
-    `).get(req.user.id, month);
+    const record = updated.toJSON();
+    record.id = record._id.toString();
 
     return res.status(200).json({
       success: true,
@@ -165,7 +130,6 @@ router.post("/", (req, res) => {
     });
   } catch (error) {
     console.error("Save financial health history error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Unable to save financial health history.",
