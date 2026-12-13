@@ -8,12 +8,14 @@ import {
   Target,
   Plus,
   Calculator,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 
 import {
   ResponsiveContainer,
-  LineChart,
-  Line,
+  AreaChart,
+  Area,
   BarChart,
   Bar,
   XAxis,
@@ -28,12 +30,15 @@ import API from "../services/api";
 import AppShell from "../components/AppShell";
 import WalletHero3D from "../components/WalletHero3D";
 import AffordabilitySimulatorModal from "../components/AffordabilitySimulatorModal";
+import QuickAddTransactionModal from "../components/QuickAddTransactionModal";
 import {
   FinancialHealthGauge,
   LifestyleFocusPanel,
 } from "../components/LifestyleDashboardWidgets";
 import {
+  formatMonthLabel,
   getBudgetSpentForCurrentMonth,
+  getCurrencyLocale,
   parseTransactionDate,
 } from "../utils/budgetCategories";
 
@@ -46,9 +51,13 @@ const BENTO_BAR_COLORS = [
   "#fb7185",
 ];
 
-const cashFlowRangeOptions = [7, 14, 30];
+const cashFlowRangeOptions = [
+  { days: 7, label: "7 days" },
+  { days: 14, label: "2 weeks" },
+  { days: 30, label: "30 days" },
+];
 
-function formatDateGroupLabel(dateStr) {
+function formatDateGroupLabel(dateStr, locale = "en-US") {
   const parsed = parseTransactionDate(dateStr);
   if (!parsed) return "Recent";
 
@@ -61,7 +70,7 @@ function formatDateGroupLabel(dateStr) {
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Yesterday";
 
-  return parsed.toLocaleDateString("en-IN", {
+  return parsed.toLocaleDateString(locale, {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -73,6 +82,8 @@ function Dashboard() {
 
   const [cashFlowDays, setCashFlowDays] = useState(7);
   const [simOpen, setSimOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [monthOffset, setMonthOffset] = useState(0); // 0 = current month, -1 = last month, etc.
   const lastSavedScoreRef = useRef("");
 
   const {
@@ -80,11 +91,26 @@ function Dashboard() {
     budgets,
     goals,
     balance = 0,
+    currency,
     formatCurrency,
     lifestyleMode,
     lifestyleConfig,
     curatedProfile,
   } = useFinance();
+
+  const dateLocale = getCurrencyLocale(currency);
+
+  const selectedMonthDate = useMemo(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  }, [monthOffset]);
+
+  const selectedMonthLabel = formatMonthLabel(
+    selectedMonthDate.getFullYear(),
+    selectedMonthDate.getMonth(),
+    currency
+  );
+  const isCurrentMonth = monthOffset === 0;
 
   const safeTransactions = useMemo(
     () => (Array.isArray(transactions) ? transactions : []),
@@ -101,10 +127,14 @@ function Dashboard() {
     [goals]
   );
 
-  // BUDGET CALCULATIONS
+  // BUDGET CALCULATIONS FOR SELECTED MONTH
   const budgetAlerts = useMemo(() => {
     return safeBudgets.map((budget) => {
-      const spent = getBudgetSpentForCurrentMonth(budget, safeTransactions);
+      const spent = getBudgetSpentForCurrentMonth(
+        budget,
+        safeTransactions,
+        selectedMonthDate
+      );
       const limit = Number(budget.limit) || 0;
       const percentage = limit > 0 ? (spent / limit) * 100 : 0;
 
@@ -122,20 +152,20 @@ function Dashboard() {
         status,
       };
     });
-  }, [safeBudgets, safeTransactions]);
+  }, [safeBudgets, safeTransactions, selectedMonthDate]);
 
   // CORE DASHBOARD METRICS
   const dashboardData = useMemo(() => {
     const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonthIndex = now.getMonth();
+    const targetYear = selectedMonthDate.getFullYear();
+    const targetMonthIndex = selectedMonthDate.getMonth();
 
     const monthlyTransactions = safeTransactions.filter((transaction) => {
       const date = parseTransactionDate(transaction.date);
       return (
         date &&
-        date.getFullYear() === currentYear &&
-        date.getMonth() === currentMonthIndex
+        date.getFullYear() === targetYear &&
+        date.getMonth() === targetMonthIndex
       );
     });
 
@@ -147,10 +177,18 @@ function Dashboard() {
       .filter((t) => String(t.type || "").toLowerCase() === "expense")
       .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
-    // Cash flow spline series
+    // Cash flow spline series anchored to today (for current month) or end of selected month
+    const anchorDate = isCurrentMonth
+      ? now
+      : new Date(targetYear, targetMonthIndex + 1, 0);
+
     const cashFlowSeries = [];
     for (let i = cashFlowDays - 1; i >= 0; i--) {
-      const day = new Date(currentYear, currentMonthIndex, now.getDate() - i);
+      const day = new Date(
+        anchorDate.getFullYear(),
+        anchorDate.getMonth(),
+        anchorDate.getDate() - i
+      );
       const dayTx = safeTransactions.filter((t) => {
         const d = parseTransactionDate(t.date);
         return (
@@ -171,8 +209,8 @@ function Dashboard() {
       cashFlowSeries.push({
         day:
           cashFlowDays === 7
-            ? day.toLocaleDateString("en-IN", { weekday: "short" })
-            : day.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }),
+            ? day.toLocaleDateString(dateLocale, { weekday: "short" })
+            : day.toLocaleDateString(dateLocale, { day: "2-digit", month: "short" }),
         income,
         expense,
       });
@@ -294,7 +332,7 @@ function Dashboard() {
               ? "Fair balance"
               : "Needs attention";
 
-    // Recent transactions grouped by date (for screenshot-style grouped cards)
+  // Recent transactions grouped by date
     const recentSorted = [...safeTransactions]
       .sort((a, b) => {
         const dA = parseTransactionDate(a.date)?.getTime() || 0;
@@ -305,7 +343,7 @@ function Dashboard() {
 
     const groupedTransactions = [];
     recentSorted.forEach((tx) => {
-      const label = formatDateGroupLabel(tx.date);
+      const label = formatDateGroupLabel(tx.date, dateLocale);
       let group = groupedTransactions.find((g) => g.label === label);
       if (!group) {
         group = { label, items: [] };
@@ -335,11 +373,11 @@ function Dashboard() {
       groupedTransactions,
       recentCount: recentSorted.length,
     };
-  }, [safeTransactions, budgetAlerts, cashFlowDays]);
+  }, [safeTransactions, budgetAlerts, cashFlowDays, selectedMonthDate, isCurrentMonth, dateLocale]);
 
-  // Persist monthly financial health snapshot when changed
+  // Persist current-month financial health snapshot when changed
   useEffect(() => {
-    if (dashboardData.financialHealthScore === null) return;
+    if (!isCurrentMonth || dashboardData.financialHealthScore === null) return;
 
     const now = new Date();
     const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
@@ -368,6 +406,7 @@ function Dashboard() {
       console.error("Unable to save financial health score:", err);
     });
   }, [
+    isCurrentMonth,
     dashboardData.financialHealthScore,
     dashboardData.savingsScore,
     dashboardData.cashFlowScore,
@@ -393,9 +432,34 @@ function Dashboard() {
             {/* 1. TOTAL BALANCE HERO CARD */}
             <section className="bento-card bento-hero-card bento-3d-card bento-stagger-1">
               <div className="bento-hero-copy">
-                <span className="bento-card-label">
-                  {curatedProfile?.heroTitle || lifestyleConfig.dashboardHeroTitle}
-                </span>
+                <div className="bento-hero-top-row">
+                  <span className="bento-card-label">
+                    {curatedProfile?.heroTitle || lifestyleConfig.dashboardHeroTitle}
+                  </span>
+
+                  <div className="ll-month-switcher" role="group" aria-label="Select month">
+                    <button
+                      type="button"
+                      className="ll-month-nav-btn"
+                      onClick={() => setMonthOffset((m) => m - 1)}
+                      aria-label="Previous month"
+                      title="Previous month"
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    <span className="ll-month-label">{selectedMonthLabel}</span>
+                    <button
+                      type="button"
+                      className="ll-month-nav-btn"
+                      onClick={() => setMonthOffset((m) => Math.min(0, m + 1))}
+                      disabled={isCurrentMonth}
+                      aria-label="Next month"
+                      title="Next month"
+                    >
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                </div>
 
                 <div className="bento-hero-balance ll-tabular">
                   {formatCurrency(balance)}
@@ -403,6 +467,7 @@ function Dashboard() {
 
                 <div className="bento-hero-summary">
                   <span>
+                    {isCurrentMonth ? "This month:" : `${selectedMonthLabel}:`}{" "}
                     Income{" "}
                     <strong className="income ll-tabular">
                       {formatCurrency(dashboardData.monthlyIncome)}
@@ -431,6 +496,13 @@ function Dashboard() {
                 <div className="bento-hero-actions">
                   <button
                     type="button"
+                    className="bento-accent-btn"
+                    onClick={() => setQuickAddOpen(true)}
+                  >
+                    <Plus size={15} /> Add transaction
+                  </button>
+                  <button
+                    type="button"
                     className="bento-sim-trigger-btn"
                     onClick={() => setSimOpen(true)}
                   >
@@ -454,15 +526,15 @@ function Dashboard() {
                 </div>
 
                 <div className="bento-card-controls">
-                  <div className="bento-range-tabs" role="group" aria-label="Timeframe">
-                    {cashFlowRangeOptions.map((days) => (
+                  <div className="bento-range-tabs" role="group" aria-label="Cash flow timeframe">
+                    {cashFlowRangeOptions.map((option) => (
                       <button
-                        key={days}
+                        key={option.days}
                         type="button"
-                        className={cashFlowDays === days ? "active" : ""}
-                        onClick={() => setCashFlowDays(days)}
+                        className={cashFlowDays === option.days ? "active" : ""}
+                        onClick={() => setCashFlowDays(option.days)}
                       >
-                        {days}D
+                        {option.label}
                       </button>
                     ))}
                   </div>
@@ -496,10 +568,20 @@ function Dashboard() {
 
                   <div className="bento-chart-canvas">
                     <ResponsiveContainer width="100%" height="100%">
-                      <LineChart
+                      <AreaChart
                         data={dashboardData.cashFlowSeries}
                         margin={{ top: 10, right: 8, left: -18, bottom: 0 }}
                       >
+                        <defs>
+                          <linearGradient id="colorIncome" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#10d990" stopOpacity={0.45} />
+                            <stop offset="95%" stopColor="#10d990" stopOpacity={0.0} />
+                          </linearGradient>
+                          <linearGradient id="colorExpense" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#9b6dff" stopOpacity={0.45} />
+                            <stop offset="95%" stopColor="#9b6dff" stopOpacity={0.0} />
+                          </linearGradient>
+                        </defs>
                         <CartesianGrid
                           stroke="rgba(255,255,255,0.06)"
                           strokeDasharray="3 4"
@@ -527,25 +609,25 @@ function Dashboard() {
                             fontSize: 13,
                           }}
                         />
-                        <Line
+                        <Area
                           type="monotone"
                           dataKey="income"
                           name="Income"
                           stroke="#10d990"
-                          strokeWidth={2.6}
-                          dot={false}
-                          activeDot={{ r: 5 }}
+                          strokeWidth={2.8}
+                          fillOpacity={1}
+                          fill="url(#colorIncome)"
                         />
-                        <Line
+                        <Area
                           type="monotone"
                           dataKey="expense"
                           name="Expenses"
                           stroke="#9b6dff"
-                          strokeWidth={2.6}
-                          dot={false}
-                          activeDot={{ r: 5 }}
+                          strokeWidth={2.8}
+                          fillOpacity={1}
+                          fill="url(#colorExpense)"
                         />
-                      </LineChart>
+                      </AreaChart>
                     </ResponsiveContainer>
                   </div>
                 </div>
@@ -714,13 +796,6 @@ function Dashboard() {
               <div className="bento-card-controls">
                 <button
                   type="button"
-                  className="bento-small-pill-btn"
-                  onClick={() => navigate("/onboarding")}
-                >
-                  {curatedProfile ? "Retake quiz" : "Personalize"}
-                </button>
-                <button
-                  type="button"
                   className="bento-arrow-btn"
                   onClick={() => navigate("/goals")}
                   aria-label="Open goals"
@@ -830,6 +905,11 @@ function Dashboard() {
       <AffordabilitySimulatorModal
         open={simOpen}
         onClose={() => setSimOpen(false)}
+      />
+
+      <QuickAddTransactionModal
+        open={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
       />
     </AppShell>
   );

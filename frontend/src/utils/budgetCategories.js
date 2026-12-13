@@ -122,3 +122,78 @@ export function getBudgetSpentForCurrentMonth(budget, transactions, referenceDat
     })
     .reduce((total, transaction) => total + (Number(transaction.amount) || 0), 0);
 }
+
+export function getCurrencyLocale(currency) {
+  const map = {
+    USD: "en-US",
+    INR: "en-IN",
+    EUR: "de-DE",
+    GBP: "en-GB",
+  };
+  return map[currency] || "en-US";
+}
+
+export function formatMonthLabel(year, monthIndex, currency = "USD") {
+  return new Date(year, monthIndex, 1).toLocaleDateString(
+    getCurrencyLocale(currency),
+    {
+      month: "long",
+      year: "numeric",
+    }
+  );
+}
+
+/**
+ * Computes total monthly budget limit & spent without double-counting when a user
+ * has both an "Overall" budget and individual category budgets.
+ */
+export function getCombinedBudgetSummary(budgets, transactions, referenceDate = new Date()) {
+  const safeBudgets = Array.isArray(budgets) ? budgets : [];
+  const safeTransactions = Array.isArray(transactions) ? transactions : [];
+
+  const overallBudgets = safeBudgets.filter((b) => isBudgetOverall(b.category));
+  const categoryBudgets = safeBudgets.filter((b) => !isBudgetOverall(b.category));
+
+  const overallLimit = overallBudgets.reduce(
+    (sum, b) => sum + (Number(b.limit) || 0),
+    0
+  );
+  const categoryLimit = categoryBudgets.reduce(
+    (sum, b) => sum + (Number(b.limit) || 0),
+    0
+  );
+
+  const hasBothTypes = overallBudgets.length > 0 && categoryBudgets.length > 0;
+  const totalBudget =
+    overallBudgets.length > 0 ? overallLimit : categoryLimit;
+
+  const targetYear = referenceDate.getFullYear();
+  const targetMonth = referenceDate.getMonth();
+
+  // Sum each matching monthly expense AT MOST ONCE across all active budgets
+  const totalSpent = safeTransactions
+    .filter((tx) => {
+      if (String(tx?.type || "").toLowerCase() !== "expense") return false;
+      const d = parseTransactionDate(tx.date);
+      if (!d || d.getFullYear() !== targetYear || d.getMonth() !== targetMonth) {
+        return false;
+      }
+      if (overallBudgets.length > 0) {
+        return true;
+      }
+      return categoryBudgets.some((b) =>
+        matchesBudgetCategory(b.category, tx.category)
+      );
+    })
+    .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+
+  return {
+    totalBudget,
+    totalSpent,
+    remaining: totalBudget - totalSpent,
+    usage: totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0,
+    hasBothTypes,
+    hasOverallBudget: overallBudgets.length > 0,
+  };
+}
+

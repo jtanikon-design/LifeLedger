@@ -22,7 +22,7 @@ const budgetRoutes = require("./routes/budgets");
 const goalRoutes = require("./routes/goals");
 const settingsRoutes = require("./routes/settings");
 const financialHealthRoutes = require("./routes/financialHealth");
-const aiRoutes = require("./routes/ai");
+const coachRoutes = require("./routes/coach");
 const splitsRoutes = require("./routes/splits");
 const insightsRoutes = require("./routes/insights");
 
@@ -30,7 +30,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
 
-// Trust reverse proxy for rate limiting behind AI Studio proxy
+// Trust reverse proxy for rate limiting
 app.set("trust proxy", 1);
 
 // Basic server protection
@@ -44,7 +44,7 @@ app.use(cors({
 }));
 
 // Route-scoped higher body limit for receipt image uploads & CSV bulk imports
-app.use("/api/ai", express.json({ limit: "6mb" }));
+app.use("/api/coach", express.json({ limit: "6mb" }));
 app.use("/api/transactions/bulk", express.json({ limit: "512kb" }));
 
 // Tight default request size limit for standard JSON routes
@@ -69,7 +69,7 @@ app.use("/api/budgets", budgetRoutes);
 app.use("/api/goals", goalRoutes);
 app.use("/api/settings", settingsRoutes);
 app.use("/api/financial-health", financialHealthRoutes);
-app.use("/api/ai", aiRoutes);
+app.use("/api/coach", coachRoutes);
 app.use("/api/splits", splitsRoutes);
 app.use("/api/insights", insightsRoutes);
 

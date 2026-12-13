@@ -17,6 +17,18 @@ const ALLOWED_MIME_TYPES = new Set([
   "image/heic",
 ]);
 
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  "audio/webm",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/ogg",
+  "audio/wav",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/aac",
+]);
+
 const aiScanLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 40,
@@ -30,7 +42,7 @@ const aiScanLimiter = rateLimit({
 
 router.use(authenticateToken);
 
-async function createGeminiClient() {
+async function createGeminiClient(options = {}) {
   const apiKey = (
     process.env.GEMINI_API_KEY ||
     process.env.API_KEY ||
@@ -39,24 +51,28 @@ async function createGeminiClient() {
 
   if (!apiKey) {
     const err = new Error(
-      "Add GEMINI_API_KEY in Settings > Secrets to enable AI Coach, Smart Entry, and Receipt Scanning."
+      "AI features require a server API key to be configured."
     );
     err.status = 503;
     err.isMissingKey = true;
     throw err;
   }
 
-  const { GoogleGenAI, Type } = await import("@google/genai");
-  const ai = new GoogleGenAI({
+  const { GoogleGenAI, Type, ThinkingLevel } = await import("@google/genai");
+  const clientConfig = {
     apiKey,
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
-  });
+  };
+  if (options.apiVersion) {
+    clientConfig.apiVersion = options.apiVersion;
+  }
 
-  return { ai, Type };
+  const ai = new GoogleGenAI(clientConfig);
+  return { ai, Type, ThinkingLevel };
 }
 
 function handleGeminiError(error, res, fallbackMessage) {
@@ -75,7 +91,7 @@ function handleGeminiError(error, res, fallbackMessage) {
     return res.status(status).json({
       success: false,
       message:
-        "Gemini API key was rejected. Please check your key in Settings > Secrets.",
+        "AI API key was rejected. Please check your server configuration.",
     });
   }
   if (status === 429) {
@@ -272,8 +288,8 @@ function buildUserFinancialContext(userId) {
   };
 }
 
-// POST /api/ai/scan-receipt
-// Uses Gemini Vision (@google/genai) server-side to extract structured transaction data from a receipt photo
+// POST /api/coach/scan-receipt
+// Extracts structured transaction data from an uploaded receipt photo
 router.post("/scan-receipt", aiScanLimiter, async (req, res) => {
   try {
     const { imageBase64, mimeType, categories } = req.body || {};
@@ -435,7 +451,92 @@ Keep the title short and readable (e.g., merchant name like "Starbucks Coffee" o
   }
 });
 
-// POST /api/ai/parse-text
+function normalizeAllowedCategories(categories) {
+  return Array.isArray(categories)
+    ? categories
+        .filter((c) => typeof c === "string" && c.trim().length > 0)
+        .slice(0, 20)
+        .map((c) => c.trim())
+    : [
+        "Food & Dining",
+        "Groceries",
+        "Transport",
+        "Shopping",
+        "Bills & Utilities",
+        "Entertainment",
+        "Health",
+        "Salary",
+        "Freelance",
+        "Other",
+      ];
+}
+
+async function extractTransactionFromText({ ai, Type, ThinkingLevel, text, allowedCategories }) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  const prompt = `Extract a single personal finance transaction from this user message, voice transcript, or bank/UPI alert:
+"${text.trim()}"
+
+Today's date is ${todayIso}. Resolve relative dates like "yesterday", "today", or "last Friday" into YYYY-MM-DD format.
+Choose the single best category strictly from: ${allowedCategories.join(", ")}.
+Set type to "income" if money was received/credited/earned/paid to the user; otherwise "expense".
+If no clear monetary amount is mentioned, set amount to 0.
+Keep the title clean and concise (e.g., "Uber to Airport" or "Starbucks Coffee").`;
+
+  const response = await ai.models.generateContent({
+    model: "gemini-4-hydrogen",
+    contents: prompt,
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          amount: { type: Type.NUMBER },
+          category: { type: Type.STRING },
+          date: { type: Type.STRING },
+          type: { type: Type.STRING },
+          note: {
+            type: Type.STRING,
+            description: "Short confirmation summary of what was parsed",
+          },
+        },
+        required: ["title", "amount", "category", "date", "type"],
+      },
+    },
+  });
+
+  const rawText = (response.text || "").trim();
+  const parsed = JSON.parse(rawText);
+
+  const cleanAmount = Number(parsed.amount);
+  const validDate =
+    typeof parsed.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
+      ? parsed.date
+      : todayIso;
+  const cleanType = parsed.type === "income" ? "income" : "expense";
+  const matchedCategory =
+    allowedCategories.find(
+      (c) => c.toLowerCase() === String(parsed.category || "").toLowerCase()
+    ) ||
+    allowedCategories[0] ||
+    "Other";
+
+  return {
+    title: String(parsed.title || "Quick Entry").trim().slice(0, 140),
+    amount:
+      Number.isFinite(cleanAmount) && cleanAmount > 0
+        ? Number(cleanAmount.toFixed(2))
+        : "",
+    category: matchedCategory,
+    date: validDate,
+    type: cleanType,
+    note: String(parsed.note || `Parsed from "${text.trim().slice(0, 60)}"`).slice(0, 200),
+  };
+}
+
+// POST /api/coach/parse-text
 // Parses natural-language expense notes or bank SMS alerts into structured transaction fields
 router.post("/parse-text", aiScanLimiter, async (req, res) => {
   try {
@@ -447,62 +548,18 @@ router.post("/parse-text", aiScanLimiter, async (req, res) => {
       });
     }
 
-    const allowedCategories = Array.isArray(categories)
-      ? categories
-          .filter((c) => typeof c === "string" && c.trim().length > 0)
-          .slice(0, 20)
-          .map((c) => c.trim())
-      : [
-          "Food & Dining",
-          "Groceries",
-          "Transport",
-          "Shopping",
-          "Bills & Utilities",
-          "Entertainment",
-          "Health",
-          "Salary",
-          "Freelance",
-          "Other",
-        ];
+    const allowedCategories = normalizeAllowedCategories(categories);
+    const { ai, Type, ThinkingLevel } = await createGeminiClient();
 
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const { ai, Type } = await createGeminiClient();
-
-    const prompt = `Extract a single personal finance transaction from this user message or bank/UPI alert:
-"${text.trim()}"
-
-Today's date is ${todayIso}. Resolve relative dates like "yesterday", "today", or "last Friday" into YYYY-MM-DD format.
-Choose the single best category strictly from: ${allowedCategories.join(", ")}.
-Set type to "income" if money was received/credited/earned/paid to the user; otherwise "expense".
-Keep the title clean and concise (e.g., "Uber to Airport" or "Freelance Logo Payout").`;
-
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            amount: { type: Type.NUMBER },
-            category: { type: Type.STRING },
-            date: { type: Type.STRING },
-            type: { type: Type.STRING },
-            note: {
-              type: Type.STRING,
-              description: "Short confirmation summary of what was parsed",
-            },
-          },
-          required: ["title", "amount", "category", "date", "type"],
-        },
-      },
-    });
-
-    const rawText = (response.text || "").trim();
-    let parsed;
+    let extracted;
     try {
-      parsed = JSON.parse(rawText);
+      extracted = await extractTransactionFromText({
+        ai,
+        Type,
+        ThinkingLevel,
+        text,
+        allowedCategories,
+      });
     } catch {
       return res.status(502).json({
         success: false,
@@ -510,32 +567,9 @@ Keep the title clean and concise (e.g., "Uber to Airport" or "Freelance Logo Pay
       });
     }
 
-    const cleanAmount = Number(parsed.amount);
-    const validDate =
-      typeof parsed.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
-        ? parsed.date
-        : todayIso;
-    const cleanType = parsed.type === "income" ? "income" : "expense";
-    const matchedCategory =
-      allowedCategories.find(
-        (c) => c.toLowerCase() === String(parsed.category || "").toLowerCase()
-      ) ||
-      allowedCategories[0] ||
-      "Other";
-
     return res.json({
       success: true,
-      extracted: {
-        title: String(parsed.title || "Quick Entry").trim().slice(0, 140),
-        amount:
-          Number.isFinite(cleanAmount) && cleanAmount > 0
-            ? Number(cleanAmount.toFixed(2))
-            : "",
-        category: matchedCategory,
-        date: validDate,
-        type: cleanType,
-        note: String(parsed.note || `Parsed from "${text.trim().slice(0, 60)}"`).slice(0, 200),
-      },
+      extracted,
     });
   } catch (error) {
     return handleGeminiError(
@@ -546,8 +580,125 @@ Keep the title clean and concise (e.g., "Uber to Airport" or "Freelance Logo Pay
   }
 });
 
-// POST /api/ai/chat
-// Multi-turn AI Financial Coach grounded in the user's real SQLite ledger, budgets, subscriptions & triggers
+// POST /api/coach/transcribe-voice
+// Transcribes spoken audio and extracts structured transaction fields
+router.post("/transcribe-voice", aiScanLimiter, async (req, res) => {
+  try {
+    const { audioBase64, mimeType, categories } = req.body || {};
+
+    if (typeof audioBase64 !== "string" || !audioBase64.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Please record a short voice note first.",
+      });
+    }
+
+    const baseMime = String(mimeType || "audio/webm")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+
+    if (!ALLOWED_AUDIO_MIME_TYPES.has(baseMime)) {
+      return res.status(400).json({
+        success: false,
+        message: "Unsupported audio format. Please try recording again.",
+      });
+    }
+
+    const safeMime =
+      baseMime === "audio/x-m4a" || baseMime === "audio/m4a"
+        ? "audio/mp4"
+        : baseMime;
+
+    const cleanedBase64 = audioBase64
+      .replace(/^data:audio\/[a-zA-Z0-9.+;= -]+;base64,/, "")
+      .trim();
+
+    if (cleanedBase64.length < 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Recording was too short. Hold and speak your transaction clearly.",
+      });
+    }
+
+    if (cleanedBase64.length > 5_500_000) {
+      return res.status(413).json({
+        success: false,
+        message: "Voice note is too long. Please keep recordings under 30 seconds.",
+      });
+    }
+
+    const allowedCategories = normalizeAllowedCategories(categories);
+    const { ai: transcribeAi } = await createGeminiClient({ apiVersion: "v1beta" });
+    const { ai, Type, ThinkingLevel } = await createGeminiClient();
+
+    const transcribeRes = await transcribeAi.models.generateContent({
+      model: "gemini-3.5-transcribe",
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: safeMime,
+              data: cleanedBase64,
+            },
+          },
+          {
+            text: "Transcribe this spoken personal finance transaction accurately into plain text. Preserve all numbers, currency words, merchant names, and dates. Output only the transcript text.",
+          },
+        ],
+      },
+    });
+
+    const transcript = String(transcribeRes.text || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 500);
+
+    if (!transcript || transcript.length < 2) {
+      return res.status(422).json({
+        success: false,
+        message: "No speech detected. Try speaking closer to your microphone.",
+      });
+    }
+
+    let extracted = null;
+    try {
+      extracted = await extractTransactionFromText({
+        ai,
+        Type,
+        ThinkingLevel,
+        text: transcript,
+        allowedCategories,
+      });
+      extracted.note = `Voice: "${transcript.slice(0, 110)}"`;
+    } catch {
+      extracted = null;
+    }
+
+    return res.json({
+      success: true,
+      transcript,
+      extracted,
+    });
+  } catch (error) {
+    return handleGeminiError(
+      error,
+      res,
+      "Unable to transcribe voice right now. Please try again."
+    );
+  }
+});
+
+// POST /api/coach/chat
+// Multi-turn Financial Coach grounded in the user's real SQLite ledger, budgets, subscriptions & triggers
+const ALLOWED_ROUTES = new Set([
+  "/budgets",
+  "/analytics",
+  "/goals",
+  "/splits",
+  "/transactions",
+]);
+
 router.post("/chat", aiScanLimiter, async (req, res) => {
   try {
     const { message, history } = req.body || {};
@@ -558,19 +709,23 @@ router.post("/chat", aiScanLimiter, async (req, res) => {
       });
     }
 
-    const { ai } = await createGeminiClient();
+    const { ai, Type, ThinkingLevel } = await createGeminiClient();
     const context = buildUserFinancialContext(req.user.id);
 
-    const systemInstruction = `You are LifeLedger AI Coach, a sharp, supportive personal financial diagnostician embedded inside the user's finance workspace.
+    const systemInstruction = `You are LifeLedger AI Coach — a sharp, warm, human-sounding personal finance coach built inside the user's dashboard.
 
-Your job is to help the user immediately spot WHERE they have financial leaks, budget risks, subscription price creep, or behavioral triggers — and give clear, practical next steps grounded strictly in their real numbers below.
+Your job is to diagnose the user's REAL financial situation clearly, honestly, and concisely without walls of text or robotic jargon.
 
-Rules:
-- Always cite their actual numbers using their currency (${context.currency}) so every answer feels tailored, never generic.
-- Keep responses concise, scannable, and direct (under 180 words unless they ask for a deep dive).
-- Use short bullet points with bold key phrases when listing leaks or steps.
-- If they have zero transactions or budgets in a relevant area, tell them plainly and suggest what to log first.
-- Never invent transactions, merchants, or numbers not present in the snapshot below.
+Tone & Quality Rules:
+- Sound like a smart, friendly human advisor talking directly to ${context.userName}.
+- ALWAYS ground answers in their real numbers from the snapshot below using ${context.currency} formatting (e.g. $556.90 or ₹12,500). Never invent merchants or numbers.
+- Keep "summary" to 1-2 short, natural sentences that directly answer the question right away.
+- Include 0 to 3 "findings" ONLY when pointing out concrete leaks, risks, or wins from their data. Each finding MUST have a short title (2-4 words), a crisp metric badge (e.g. "94% used", "+$19/mo", "44% payday"), severity ("danger" | "warning" | "good"), and ONE concise sentence explaining why it matters.
+- Include 1 to 3 "actionSteps": short, specific, practical actions (max 16 words each) with exact numbers where possible.
+- Pick the single most helpful "quickLink" route ONLY from: "/budgets", "/analytics", "/goals", "/splits", "/transactions" (or omit/empty if none fits).
+- Provide 2-3 short, natural "followUps" questions the user would genuinely want to ask next.
+- If the user greets you casually ("hi", "hello", "thanks"), keep it brief and friendly with 0 findings and helpful follow-up prompts.
+- If the user has very little data logged, clearly say what is missing and guide them to log their first transactions or budgets.
 
 LIVE USER FINANCIAL SNAPSHOT (JSON):
 ${JSON.stringify(context)}`;
@@ -584,10 +739,10 @@ ${JSON.stringify(context)}`;
               typeof item.text === "string" &&
               item.text.trim().length > 0
           )
-          .slice(-10)
+          .slice(-8)
           .map((item) => ({
             role: item.role,
-            parts: [{ text: item.text.trim().slice(0, 1500) }],
+            parts: [{ text: item.text.trim().slice(0, 1200) }],
           }))
       : [];
 
@@ -596,6 +751,53 @@ ${JSON.stringify(context)}`;
       history: sanitizedHistory,
       config: {
         systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: {
+              type: Type.STRING,
+              description: "1-2 short, clear conversational sentences directly answering the user",
+            },
+            findings: {
+              type: Type.ARRAY,
+              description: "Up to 3 concise diagnostic highlights from real numbers",
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  metric: { type: Type.STRING },
+                  severity: {
+                    type: Type.STRING,
+                    description: "One of: danger, warning, good",
+                  },
+                  detail: { type: Type.STRING },
+                },
+                required: ["title", "metric", "severity", "detail"],
+              },
+            },
+            actionSteps: {
+              type: Type.ARRAY,
+              description: "1-3 concrete, concise next steps",
+              items: { type: Type.STRING },
+            },
+            quickLinkLabel: {
+              type: Type.STRING,
+              description: "Short CTA button text like 'Review Budgets' or empty string",
+            },
+            quickLinkRoute: {
+              type: Type.STRING,
+              description: "One of /budgets, /analytics, /goals, /splits, /transactions, or empty string",
+            },
+            followUps: {
+              type: Type.ARRAY,
+              description: "2-3 short follow-up questions the user can click next",
+              items: { type: Type.STRING },
+            },
+          },
+          required: ["summary", "findings", "actionSteps", "followUps"],
+        },
       },
     });
 
@@ -603,17 +805,80 @@ ${JSON.stringify(context)}`;
       message: message.trim(),
     });
 
-    const reply = (response.text || "").trim();
-    if (!reply) {
+    const rawText = (response.text || "").trim();
+    if (!rawText) {
       return res.status(502).json({
         success: false,
         message: "AI Coach returned an empty response. Please try asking again.",
       });
     }
 
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      return res.json({
+        success: true,
+        reply: rawText,
+        structured: null,
+      });
+    }
+
+    const summary = String(parsed.summary || "").trim();
+    const findings = Array.isArray(parsed.findings)
+      ? parsed.findings.slice(0, 3).map((f) => ({
+          title: String(f?.title || "").trim().slice(0, 60),
+          metric: String(f?.metric || "").trim().slice(0, 28),
+          severity:
+            f?.severity === "danger" || f?.severity === "warning"
+              ? f.severity
+              : "good",
+          detail: String(f?.detail || "").trim().slice(0, 180),
+        })).filter((f) => f.title && f.detail)
+      : [];
+
+    const actionSteps = Array.isArray(parsed.actionSteps)
+      ? parsed.actionSteps
+          .map((s) => String(s || "").trim().slice(0, 160))
+          .filter(Boolean)
+          .slice(0, 3)
+      : [];
+
+    const followUps = Array.isArray(parsed.followUps)
+      ? parsed.followUps
+          .map((s) => String(s || "").trim().slice(0, 90))
+          .filter(Boolean)
+          .slice(0, 3)
+      : [];
+
+    const rawRoute = String(parsed.quickLinkRoute || "").trim();
+    const quickLink =
+      ALLOWED_ROUTES.has(rawRoute) && String(parsed.quickLinkLabel || "").trim()
+        ? {
+            label: String(parsed.quickLinkLabel).trim().slice(0, 36),
+            route: rawRoute,
+          }
+        : null;
+
+    // Build clean plain-text summary for multi-turn conversation history
+    const plainReply = [
+      summary,
+      ...findings.map((f) => `- ${f.title} (${f.metric}): ${f.detail}`),
+      ...actionSteps.map((s) => `Action: ${s}`),
+    ]
+      .filter(Boolean)
+      .join("\n");
+
     return res.json({
       success: true,
-      reply,
+      reply: plainReply || summary,
+      structured: {
+        summary,
+        findings,
+        actionSteps,
+        quickLink,
+        followUps,
+      },
     });
   } catch (error) {
     return handleGeminiError(

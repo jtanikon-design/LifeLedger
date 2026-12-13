@@ -50,10 +50,12 @@ function Login() {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand-header">
-          <span className="bento-brand-word auth-wordmark">
-            LifeLedger
-            <span className="bento-brand-underline" aria-hidden="true" />
-          </span>
+          <Link to="/" className="auth-brand-link" aria-label="Back to LifeLedger overview">
+            <span className="bento-brand-word auth-wordmark">
+              LifeLedger
+              <span className="bento-brand-underline" aria-hidden="true" />
+            </span>
+          </Link>
           <p className="auth-subtitle">Personal &amp; group finance workspace</p>
         </div>
 

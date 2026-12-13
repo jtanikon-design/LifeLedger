@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Sparkles,
   X,
@@ -7,6 +7,8 @@ import {
   RotateCcw,
   MessageSquareText,
   AlertCircle,
+  ArrowUpRight,
+  CheckCircle2,
 } from "lucide-react";
 
 import API from "../services/api";
@@ -19,37 +21,17 @@ const STARTER_PROMPTS = [
   "How can I reach my top goal faster?",
 ];
 
-function renderFormattedLine(text, lineIdx) {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-
-  const isBullet = /^[-*•]\s+/.test(trimmed);
-  const content = isBullet ? trimmed.replace(/^[-*•]\s+/, "") : trimmed;
-
-  // Render **bold** spans safely without raw HTML injection
-  const parts = content.split(/(\*\*[^*]+\*\*)/g);
-  const rendered = parts.map((part, idx) => {
+function renderInlineBold(text) {
+  const parts = String(text || "").split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return <strong key={idx}>{part.slice(2, -2)}</strong>;
     }
     return <span key={idx}>{part}</span>;
   });
-
-  if (isBullet) {
-    return (
-      <li key={lineIdx} className="bento-chat-bullet">
-        {rendered}
-      </li>
-    );
-  }
-  return (
-    <p key={lineIdx} className="bento-chat-para">
-      {rendered}
-    </p>
-  );
 }
 
-function FormattedMessage({ text }) {
+function FormattedFallbackMessage({ text }) {
   const lines = String(text || "").split("\n");
   const blocks = [];
   let bulletBuffer = [];
@@ -65,23 +47,122 @@ function FormattedMessage({ text }) {
     }
   };
 
-  lines.forEach((line, idx) => {
-    const trimmed = line.trim();
-    if (/^[-*•]\s+/.test(trimmed)) {
-      bulletBuffer.push(renderFormattedLine(line, idx));
-    } else {
+  lines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return;
+
+    if (/^#{1,4}\s+/.test(trimmed)) {
       flushBullets(idx);
-      const node = renderFormattedLine(line, idx);
-      if (node) blocks.push(node);
+      blocks.push(
+        <h4 key={idx} className="bento-chat-heading">
+          {renderInlineBold(trimmed.replace(/^#{1,4}\s+/, ""))}
+        </h4>
+      );
+      return;
     }
+
+    if (/^([-*•]|\d+\.)\s+/.test(trimmed)) {
+      bulletBuffer.push(
+        <li key={idx} className="bento-chat-bullet">
+          {renderInlineBold(trimmed.replace(/^([-*•]|\d+\.)\s+/, ""))}
+        </li>
+      );
+      return;
+    }
+
+    flushBullets(idx);
+    blocks.push(
+      <p key={idx} className="bento-chat-para">
+        {renderInlineBold(trimmed)}
+      </p>
+    );
   });
   flushBullets("end");
 
   return <div className="bento-chat-formatted">{blocks}</div>;
 }
 
-function AiFinanceChatbot() {
+function StructuredCoachMessage({
+  structured,
+  onNavigateLink,
+  onFollowUpClick,
+  isLatest,
+  disabled,
+}) {
+  return (
+    <div className="bento-chat-structured">
+      {structured.summary && (
+        <p className="bento-chat-summary">{renderInlineBold(structured.summary)}</p>
+      )}
+
+      {structured.findings?.length > 0 && (
+        <div className="bento-chat-findings">
+          {structured.findings.map((item, idx) => (
+            <div
+              key={`${item.title}-${idx}`}
+              className={`bento-chat-finding-card ${item.severity || "good"}`}
+            >
+              <div className="bento-chat-finding-top">
+                <span className="bento-chat-finding-title">
+                  <i className={`bento-chat-dot ${item.severity || "good"}`} />
+                  <strong>{item.title}</strong>
+                </span>
+                <span className={`bento-chat-metric-pill ll-tabular ${item.severity || "good"}`}>
+                  {item.metric}
+                </span>
+              </div>
+              <p>{item.detail}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {structured.actionSteps?.length > 0 && (
+        <div className="bento-chat-actions-box">
+          <span className="bento-chat-actions-label">Recommended next steps</span>
+          <ul>
+            {structured.actionSteps.map((step, idx) => (
+              <li key={idx}>
+                <CheckCircle2 size={13} />
+                <span>{renderInlineBold(step)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {structured.quickLink && (
+        <button
+          type="button"
+          className="bento-chat-quicklink-btn"
+          onClick={() => onNavigateLink(structured.quickLink.route)}
+        >
+          <span>{structured.quickLink.label}</span>
+          <ArrowUpRight size={14} />
+        </button>
+      )}
+
+      {isLatest && !disabled && structured.followUps?.length > 0 && (
+        <div className="bento-chat-followups">
+          {structured.followUps.map((q) => (
+            <button
+              key={q}
+              type="button"
+              className="bento-chat-starter-chip"
+              onClick={() => onFollowUpClick(q)}
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FinanceCoachDrawer() {
   const location = useLocation();
+  const navigate = useNavigate();
   const { curatedProfile } = useFinance();
 
   const [open, setOpen] = useState(false);
@@ -92,7 +173,8 @@ function AiFinanceChatbot() {
     {
       id: "welcome",
       role: "model",
-      text: "Hi! I'm your **LifeLedger AI Coach**. Ask me where your money is leaking, which budgets are tight, or how to optimize your recurring bills.",
+      text: "Hi! I'm your **LifeLedger Financial Coach**. Tap a question below or ask me anything—I'll diagnose your exact spending leaks, risky budgets, and subscriptions.",
+      structured: null,
     },
   ]);
 
@@ -105,7 +187,6 @@ function AiFinanceChatbot() {
     }
   }, [messages, open, sending]);
 
-  // Hide floating chat on the fullscreen onboarding quiz
   if (location.pathname === "/onboarding") {
     return null;
   }
@@ -120,6 +201,7 @@ function AiFinanceChatbot() {
       id: `u-${msgCounterRef.current}`,
       role: "user",
       text: clean,
+      structured: null,
     };
 
     const nextMessages = [...messages, userMsg];
@@ -133,28 +215,29 @@ function AiFinanceChatbot() {
         .slice(0, -1)
         .map((m) => ({ role: m.role, text: m.text }));
 
-      const res = await API.post("/ai/chat", {
+      const res = await API.post("/coach/chat", {
         message: clean,
         history: historyPayload,
       });
 
-      if (res.data?.success && res.data.reply) {
+      if (res.data?.success && (res.data.structured || res.data.reply)) {
         msgCounterRef.current += 1;
         setMessages((prev) => [
           ...prev,
           {
             id: `m-${msgCounterRef.current}`,
             role: "model",
-            text: res.data.reply,
+            text: res.data.reply || res.data.structured?.summary || "",
+            structured: res.data.structured || null,
           },
         ]);
       } else {
-        setError(res.data?.message || "Could not get a response from AI Coach.");
+        setError(res.data?.message || "Could not get a response from Financial Coach.");
       }
     } catch (err) {
       setError(
         err.response?.data?.message ||
-          "Unable to reach AI Coach right now. Please try again."
+          "Unable to reach Financial Coach right now. Please try again."
       );
     } finally {
       setSending(false);
@@ -172,17 +255,25 @@ function AiFinanceChatbot() {
       {
         id: "welcome",
         role: "model",
-        text: "Chat cleared. Ask me anything about your spending leaks, budgets, subscriptions, or savings pace!",
+        text: "Chat cleared. Ask me where your money is going, which subscriptions hiked prices, or how to hit your goals faster.",
+        structured: null,
       },
     ]);
   };
+
+  const handleNavigateLink = (route) => {
+    setOpen(false);
+    navigate(route);
+  };
+
+  const showInitialStarters = messages.length === 1 && !sending;
 
   return (
     <div className="bento-chatbot-root">
       {open && (
         <aside
           className="bento-chat-drawer"
-          aria-label="LifeLedger AI Financial Coach"
+          aria-label="LifeLedger Financial Coach"
         >
           <div className="bento-chat-header">
             <div className="bento-chat-header-title">
@@ -190,7 +281,7 @@ function AiFinanceChatbot() {
                 <Sparkles size={16} />
               </span>
               <div>
-                <strong>AI Financial Coach</strong>
+                <strong>Financial Coach</strong>
                 <span>
                   {curatedProfile?.archetypeName
                     ? `${curatedProfile.archetypeName} diagnostics`
@@ -213,7 +304,7 @@ function AiFinanceChatbot() {
                 type="button"
                 className="bento-chat-icon-btn"
                 onClick={() => setOpen(false)}
-                title="Close AI Coach"
+                title="Close Financial Coach"
                 aria-label="Close chat"
               >
                 <X size={16} />
@@ -222,18 +313,33 @@ function AiFinanceChatbot() {
           </div>
 
           <div className="bento-chat-messages" ref={scrollRef}>
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`bento-chat-bubble ${msg.role === "user" ? "user" : "model"}`}
-              >
-                {msg.role === "model" ? (
-                  <FormattedMessage text={msg.text} />
-                ) : (
-                  <p>{msg.text}</p>
-                )}
-              </div>
-            ))}
+            {messages.map((msg, idx) => {
+              const isLatest = idx === messages.length - 1;
+              return (
+                <div
+                  key={msg.id}
+                  className={`bento-chat-bubble ${msg.role === "user" ? "user" : "model"} ${
+                    msg.structured ? "rich" : ""
+                  }`}
+                >
+                  {msg.role === "model" ? (
+                    msg.structured ? (
+                      <StructuredCoachMessage
+                        structured={msg.structured}
+                        onNavigateLink={handleNavigateLink}
+                        onFollowUpClick={sendMessage}
+                        isLatest={isLatest}
+                        disabled={sending}
+                      />
+                    ) : (
+                      <FormattedFallbackMessage text={msg.text} />
+                    )
+                  ) : (
+                    <p>{msg.text}</p>
+                  )}
+                </div>
+              );
+            })}
 
             {sending && (
               <div className="bento-chat-bubble model typing">
@@ -251,7 +357,7 @@ function AiFinanceChatbot() {
             )}
           </div>
 
-          {messages.length <= 2 && !sending && (
+          {showInitialStarters && (
             <div className="bento-chat-starters">
               {STARTER_PROMPTS.map((prompt) => (
                 <button
@@ -291,14 +397,14 @@ function AiFinanceChatbot() {
         type="button"
         className={`bento-chat-fab ${open ? "is-open" : ""}`}
         onClick={() => setOpen((prev) => !prev)}
-        aria-label={open ? "Close AI Financial Coach" : "Open AI Financial Coach"}
+        aria-label={open ? "Close Financial Coach" : "Open Financial Coach"}
       >
         {open ? (
           <X size={20} />
         ) : (
           <>
             <MessageSquareText size={18} />
-            <span>AI Coach</span>
+            <span>Finance Coach</span>
           </>
         )}
       </button>
@@ -306,4 +412,4 @@ function AiFinanceChatbot() {
   );
 }
 
-export default AiFinanceChatbot;
+export default FinanceCoachDrawer;

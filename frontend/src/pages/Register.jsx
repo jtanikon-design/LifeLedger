@@ -34,10 +34,12 @@ function Register() {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand-header">
-          <span className="bento-brand-word auth-wordmark">
-            LifeLedger
-            <span className="bento-brand-underline" aria-hidden="true" />
-          </span>
+          <Link to="/" className="auth-brand-link" aria-label="Back to LifeLedger overview">
+            <span className="bento-brand-word auth-wordmark">
+              LifeLedger
+              <span className="bento-brand-underline" aria-hidden="true" />
+            </span>
+          </Link>
           <p className="auth-subtitle">Adaptive personal &amp; group finance</p>
         </div>
 

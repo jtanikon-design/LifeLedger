@@ -419,7 +419,7 @@ export default function WalletHero3D({ accentColor = "#ff5226" }) {
     claspGroup.rotation.set(0, -0.06, -0.1);
     walletRoot.add(claspGroup);
 
-    // 7. Decorative Sculpted Side Accent Straps (right edge matching screenshot)
+    // 7. Decorative Sculpted Side Accent Straps
     const strapTopShape = createRoundedRectShape(0.92, 0.18, 0.09);
     const strapTopGeo = trackGeo(
       new THREE.ExtrudeGeometry(strapTopShape, {

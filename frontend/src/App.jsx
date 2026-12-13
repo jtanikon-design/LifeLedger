@@ -1,20 +1,40 @@
 
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
-
-import Dashboard from "./pages/Dashboard";
-import Transactions from "./pages/Transactions";
-import Budgets from "./pages/Budgets";
-import Analytics from "./pages/Analytics";
-import Goals from "./pages/Goals";
-import Splits from "./pages/Splits";
-import Settings from "./pages/Settings";
-import OnboardingSurvey from "./pages/OnboardingSurvey";
-import Login from "./pages/Login";
-import Register from "./pages/Register";
 
 import { FinanceProvider } from "./context/FinanceContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import AiFinanceChatbot from "./components/AiFinanceChatbot";
+
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Transactions = lazy(() => import("./pages/Transactions"));
+const Budgets = lazy(() => import("./pages/Budgets"));
+const Analytics = lazy(() => import("./pages/Analytics"));
+const Goals = lazy(() => import("./pages/Goals"));
+const Splits = lazy(() => import("./pages/Splits"));
+const Settings = lazy(() => import("./pages/Settings"));
+const OnboardingSurvey = lazy(() => import("./pages/OnboardingSurvey"));
+const Welcome = lazy(() => import("./pages/Welcome"));
+const Login = lazy(() => import("./pages/Login"));
+const Register = lazy(() => import("./pages/Register"));
+const FinanceCoachDrawer = lazy(() => import("./components/FinanceCoachDrawer"));
+
+function RouteFallback() {
+  return (
+    <div className="auth-page">
+      <div className="auth-card">
+        <div className="auth-brand-header">
+          <span className="bento-brand-word auth-wordmark">
+            LifeLedger
+            <span className="bento-brand-underline" aria-hidden="true" />
+          </span>
+        </div>
+        <p className="auth-description" style={{ textAlign: "center", marginTop: 18 }}>
+          Loading workspace...
+        </p>
+      </div>
+    </div>
+  );
+}
 
 function ProtectedRoute() {
   const { isAuthenticated, loading, user } = useAuth();
@@ -44,11 +64,33 @@ function ProtectedRoute() {
   return (
     <FinanceProvider key={user?.id}>
       <Outlet />
-      <AiFinanceChatbot />
+      <Suspense fallback={null}>
+        <FinanceCoachDrawer />
+      </Suspense>
     </FinanceProvider>
   );
 }
 
+function HomeGate() {
+  const { isAuthenticated, loading, user } = useAuth();
+
+  if (loading) {
+    return <RouteFallback />;
+  }
+
+  if (!isAuthenticated) {
+    return <Welcome />;
+  }
+
+  return (
+    <FinanceProvider key={user?.id}>
+      <Dashboard />
+      <Suspense fallback={null}>
+        <FinanceCoachDrawer />
+      </Suspense>
+    </FinanceProvider>
+  );
+}
 
 function PublicRoute({ children }) {
   const { isAuthenticated } = useAuth();
@@ -60,38 +102,42 @@ function PublicRoute({ children }) {
 
 function AppRoutes() {
   return (
-    <Routes>
-      <Route
-        path="/login"
-        element={
-          <PublicRoute>
-            <Login />
-          </PublicRoute>
-        }
-      />
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
+        <Route path="/" element={<HomeGate />} />
+        <Route path="/welcome" element={<Welcome />} />
 
-      <Route
-        path="/register"
-        element={
-          <PublicRoute>
-            <Register />
-          </PublicRoute>
-        }
-      />
+        <Route
+          path="/login"
+          element={
+            <PublicRoute>
+              <Login />
+            </PublicRoute>
+          }
+        />
 
-      <Route element={<ProtectedRoute />}>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/transactions" element={<Transactions />} />
-        <Route path="/budgets" element={<Budgets />} />
-        <Route path="/analytics" element={<Analytics />} />
-        <Route path="/goals" element={<Goals />} />
-        <Route path="/splits" element={<Splits />} />
-        <Route path="/settings" element={<Settings />} />
-        <Route path="/onboarding" element={<OnboardingSurvey />} />
-      </Route>
+        <Route
+          path="/register"
+          element={
+            <PublicRoute>
+              <Register />
+            </PublicRoute>
+          }
+        />
 
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        <Route element={<ProtectedRoute />}>
+          <Route path="/transactions" element={<Transactions />} />
+          <Route path="/budgets" element={<Budgets />} />
+          <Route path="/analytics" element={<Analytics />} />
+          <Route path="/goals" element={<Goals />} />
+          <Route path="/splits" element={<Splits />} />
+          <Route path="/settings" element={<Settings />} />
+          <Route path="/onboarding" element={<OnboardingSurvey />} />
+        </Route>
+
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   );
 }
 

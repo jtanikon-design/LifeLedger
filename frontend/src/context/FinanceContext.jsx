@@ -277,6 +277,28 @@ export function FinanceProvider({ children }) {
     }));
   }, []);
 
+  const reloadFinanceData = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const [txRes, budRes, goalRes, prefRes] = await Promise.all([
+        API.get("/transactions"),
+        API.get("/budgets"),
+        API.get("/goals"),
+        API.get("/settings/preferences").catch(() => ({ data: { success: false } })),
+      ]);
+
+      setTransactions(txRes.data.transactions || []);
+      setBudgets((budRes.data.budgets || []).map(normalizeDatabaseBudget));
+      setGoals((goalRes.data.goals || []).map(normalizeDatabaseGoal));
+
+      if (prefRes.data?.success && prefRes.data.preferences) {
+        setPreferences(normalizeDatabasePreferences(prefRes.data.preferences));
+      }
+    } catch (error) {
+      console.error("Finance reload failed:", error);
+    }
+  }, [userId]);
+
   const submitSurvey = useCallback(
     async ({ answers = {}, currency: nextCurrency, skip = false } = {}) => {
       try {
@@ -290,6 +312,10 @@ export function FinanceProvider({ children }) {
           setPreferences(
             normalizeDatabasePreferences(response.data.preferences)
           );
+        }
+
+        if (response.data?.currencyConverted) {
+          await reloadFinanceData();
         }
 
         if (!skip && response.data?.curatedProfile) {
@@ -309,7 +335,7 @@ export function FinanceProvider({ children }) {
         return null;
       }
     },
-    [showToast]
+    [showToast, reloadFinanceData]
   );
 
   // Sync user's transactions, budgets, goals, and preferences from the database
@@ -848,6 +874,7 @@ export function FinanceProvider({ children }) {
     submitSurvey,
     preferences,
     updatePreferencesState,
+    reloadFinanceData,
     formatCurrency,
     syncState,
     showToast,

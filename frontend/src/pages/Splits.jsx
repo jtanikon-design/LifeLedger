@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Users,
   ArrowRight,
@@ -10,6 +10,8 @@ import {
   UserPlus,
   Scale,
   Wallet,
+  FolderPlus,
+  X,
 } from "lucide-react";
 
 import API from "../services/api";
@@ -25,14 +27,21 @@ function getInitials(name) {
 }
 
 function Splits() {
-  const { formatCurrency, currency, lifestyleConfig, showToast } = useFinance();
+  const { formatCurrency, currency, showToast, reloadFinanceData } = useFinance();
 
   const [loading, setLoading] = useState(true);
+  const [groups, setGroups] = useState([]);
+  const [activeGroupId, setActiveGroupId] = useState(null);
   const [members, setMembers] = useState([]);
   const [expenses, setExpenses] = useState([]);
   const [memberBalances, setMemberBalances] = useState([]);
   const [settlements, setSettlements] = useState([]);
   const [totalSharedSpend, setTotalSharedSpend] = useState(0);
+
+  // Add Group form
+  const [showNewGroupInput, setShowNewGroupInput] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
 
   // Add Member form
   const [newMemberName, setNewMemberName] = useState("");
@@ -43,8 +52,12 @@ function Splits() {
   const [amount, setAmount] = useState("");
   const [paidByMemberId, setPaidByMemberId] = useState("");
   const [splitMemberIds, setSplitMemberIds] = useState([]);
+  const [splitMode, setSplitMode] = useState("equal"); // "equal" | "exact"
+  const [exactShares, setExactShares] = useState({});
   const [category, setCategory] = useState("Shared");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [logPersonalShare, setLogPersonalShare] = useState(false);
+  const [personalMemberId, setPersonalMemberId] = useState("");
   const [savingExpense, setSavingExpense] = useState(false);
 
   // Settlement & Delete states
@@ -53,7 +66,10 @@ function Splits() {
   const [deleting, setDeleting] = useState(false);
 
   const applySplitPayload = useCallback((data) => {
+    const nextGroups = Array.isArray(data?.groups) ? data.groups : [];
     const nextMembers = Array.isArray(data?.members) ? data.members : [];
+    setGroups(nextGroups);
+    setActiveGroupId(data?.activeGroupId ?? nextGroups[0]?.id ?? null);
     setMembers(nextMembers);
     setExpenses(Array.isArray(data?.expenses) ? data.expenses : []);
     setMemberBalances(Array.isArray(data?.memberBalances) ? data.memberBalances : []);
@@ -61,6 +77,13 @@ function Splits() {
     setTotalSharedSpend(Number(data?.totalSharedSpend) || 0);
 
     setPaidByMemberId((prev) => {
+      if (prev && nextMembers.some((m) => String(m.id) === String(prev))) {
+        return prev;
+      }
+      return nextMembers[0] ? String(nextMembers[0].id) : "";
+    });
+
+    setPersonalMemberId((prev) => {
       if (prev && nextMembers.some((m) => String(m.id) === String(prev))) {
         return prev;
       }
@@ -100,6 +123,59 @@ function Splits() {
     };
   }, [applySplitPayload, showToast]);
 
+  const activeGroup = useMemo(
+    () => groups.find((g) => g.id === activeGroupId) || groups[0] || null,
+    [groups, activeGroupId]
+  );
+
+  const handleSwitchGroup = async (groupId) => {
+    if (groupId === activeGroupId) return;
+    setExactShares({});
+    setSplitMode("equal");
+    setLoading(true);
+    try {
+      const res = await API.get(`/splits?groupId=${groupId}`);
+      if (res.data?.success) {
+        applySplitPayload(res.data);
+      }
+    } catch (err) {
+      console.error("Could not switch split group:", err);
+      showToast(
+        err.response?.data?.message || "Could not load selected group.",
+        "error"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateGroup = async (e) => {
+    e.preventDefault();
+    if (!newGroupName.trim() || creatingGroup) return;
+
+    setCreatingGroup(true);
+    try {
+      const res = await API.post("/splits/groups", {
+        name: newGroupName.trim(),
+      });
+      if (res.data?.success) {
+        applySplitPayload(res.data);
+        setNewGroupName("");
+        setShowNewGroupInput(false);
+        setExactShares({});
+        setSplitMode("equal");
+        showToast("Group created.", "success");
+      }
+    } catch (err) {
+      showToast(
+        err.response?.data?.message || "Unable to create group.",
+        "error"
+      );
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
   const handleAddMember = async (e) => {
     e.preventDefault();
     if (!newMemberName.trim()) return;
@@ -108,6 +184,7 @@ function Splits() {
     try {
       const res = await API.post("/splits/members", {
         name: newMemberName.trim(),
+        groupId: activeGroupId,
       });
       if (res.data?.success) {
         applySplitPayload(res.data);
@@ -130,6 +207,35 @@ function Splits() {
     );
   };
 
+  const handleSwitchSplitMode = (nextMode) => {
+    setSplitMode(nextMode);
+    if (nextMode === "exact" && Number(amount) > 0 && splitMemberIds.length > 0) {
+      const equalVal = Number((Number(amount) / splitMemberIds.length).toFixed(2));
+      const seeded = {};
+      splitMemberIds.forEach((id, idx) => {
+        if (idx === splitMemberIds.length - 1) {
+          const rest = Number(
+            (Number(amount) - equalVal * (splitMemberIds.length - 1)).toFixed(2)
+          );
+          seeded[String(id)] = String(Math.max(0, rest));
+        } else {
+          seeded[String(id)] = String(equalVal);
+        }
+      });
+      setExactShares(seeded);
+    }
+  };
+
+  const exactSum = useMemo(() => {
+    return splitMemberIds.reduce((sum, id) => {
+      const val = Number(exactShares[String(id)] || 0);
+      return sum + (Number.isFinite(val) && val > 0 ? val : 0);
+    }, 0);
+  }, [splitMemberIds, exactShares]);
+
+  const numericTotal = Number(amount) || 0;
+  const exactDiff = Number((numericTotal - exactSum).toFixed(2));
+
   const handleCreateExpense = async (e) => {
     e.preventDefault();
     const numericAmount = Number(amount);
@@ -147,22 +253,59 @@ function Splits() {
       return;
     }
 
+    if (splitMode === "exact" && Math.abs(exactDiff) > 0.05) {
+      showToast(
+        `Exact amounts must add up to ${formatCurrency(numericAmount)} (${
+          exactDiff > 0
+            ? `${formatCurrency(exactDiff)} left`
+            : `${formatCurrency(Math.abs(exactDiff))} over`
+        }).`,
+        "error"
+      );
+      return;
+    }
+
+    const payloadShares =
+      splitMode === "exact"
+        ? splitMemberIds.reduce((acc, id) => {
+            acc[String(id)] = Number(exactShares[String(id)] || 0);
+            return acc;
+          }, {})
+        : null;
+
     setSavingExpense(true);
     try {
       const res = await API.post("/splits/expenses", {
+        groupId: activeGroupId,
         title: title.trim(),
         amount: numericAmount,
         paidByMemberId: Number(paidByMemberId),
         splitMemberIds,
+        splitMode,
+        splitShares: payloadShares,
         category: category || "Shared",
         date,
+        logPersonalShare,
+        personalMemberId: personalMemberId ? Number(personalMemberId) : null,
       });
 
       if (res.data?.success) {
         applySplitPayload(res.data);
         setTitle("");
         setAmount("");
-        showToast("Shared expense logged & balances updated.", "success");
+        setExactShares({});
+        setSplitMode("equal");
+        setLogPersonalShare(false);
+
+        if (res.data.personalTransactionAdded) {
+          await reloadFinanceData();
+          showToast(
+            "Shared expense logged & your share added to Transactions.",
+            "success"
+          );
+        } else {
+          showToast("Shared expense logged & balances updated.", "success");
+        }
       }
     } catch (err) {
       showToast(
@@ -179,6 +322,7 @@ function Splits() {
     setSettlingKey(key);
     try {
       const res = await API.post("/splits/settle", {
+        groupId: activeGroupId,
         fromMemberId: settlement.fromMemberId,
         toMemberId: settlement.toMemberId,
         amount: settlement.amount,
@@ -205,16 +349,21 @@ function Splits() {
     setDeleting(true);
     try {
       const url =
-        pendingDelete.kind === "member"
-          ? `/splits/members/${pendingDelete.id}`
-          : `/splits/expenses/${pendingDelete.id}`;
+        pendingDelete.kind === "group"
+          ? `/splits/groups/${pendingDelete.id}`
+          : pendingDelete.kind === "member"
+            ? `/splits/members/${pendingDelete.id}`
+            : `/splits/expenses/${pendingDelete.id}`;
+
       const res = await API.delete(url);
       if (res.data?.success) {
         applySplitPayload(res.data);
         showToast(
-          pendingDelete.kind === "member"
-            ? "Member removed."
-            : "Shared expense deleted.",
+          pendingDelete.kind === "group"
+            ? "Group deleted."
+            : pendingDelete.kind === "member"
+              ? "Member removed."
+              : "Shared expense deleted.",
           "success"
         );
       }
@@ -230,16 +379,97 @@ function Splits() {
   };
 
   const perPersonPreview =
-    Number(amount) > 0 && splitMemberIds.length > 0
-      ? Number(amount) / splitMemberIds.length
+    numericTotal > 0 && splitMemberIds.length > 0
+      ? numericTotal / splitMemberIds.length
       : 0;
 
   return (
     <AppShell
       activePage="Splits"
       title="Group Splits & Settlement"
-      subtitle="Split bills across roommates, family, or trips — automatically simplified to the minimum number of transfers."
+      subtitle="Keep roommates, family, and trips in separate groups — split bills equally or by exact amounts."
     >
+      {/* MULTI-GROUP SWITCHER BAR */}
+      <section className="ll-split-groups-bar" aria-label="Split groups">
+        <div className="ll-split-groups-tabs">
+          {groups.map((grp) => {
+            const isActive = grp.id === activeGroupId;
+            return (
+              <div
+                key={grp.id}
+                className={`ll-split-group-tab ${isActive ? "active" : ""}`}
+              >
+                <button
+                  type="button"
+                  className="ll-split-group-tab-btn"
+                  onClick={() => handleSwitchGroup(grp.id)}
+                >
+                  <span>{grp.name}</span>
+                  <small className="ll-tabular">{grp.memberCount}</small>
+                </button>
+                {groups.length > 1 && isActive && (
+                  <button
+                    type="button"
+                    className="ll-split-group-del-btn"
+                    title={`Delete ${grp.name} group`}
+                    aria-label={`Delete ${grp.name} group`}
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: "group",
+                        id: grp.id,
+                        label: grp.name,
+                      })
+                    }
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {showNewGroupInput ? (
+          <form className="ll-new-group-form" onSubmit={handleCreateGroup}>
+            <input
+              type="text"
+              autoFocus
+              placeholder="e.g. Weekend Trip, Roommates"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              maxLength={60}
+              required
+            />
+            <button
+              type="submit"
+              className="bento-accent-btn compact"
+              disabled={creatingGroup}
+            >
+              {creatingGroup ? "Creating..." : "Create"}
+            </button>
+            <button
+              type="button"
+              className="ll-smart-dismiss-btn"
+              onClick={() => {
+                setShowNewGroupInput(false);
+                setNewGroupName("");
+              }}
+              aria-label="Cancel new group"
+            >
+              <X size={15} />
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="bento-tool-btn compact"
+            onClick={() => setShowNewGroupInput(true)}
+          >
+            <FolderPlus size={15} /> New group
+          </button>
+        )}
+      </section>
+
       {/* TOP KPI STRIP */}
       <section className="tek-stats-grid">
         <div className="tek-stat-card bento-3d-card bento-stagger-1">
@@ -247,7 +477,9 @@ function Splits() {
             <span className="tek-stat-icon">
               <Wallet size={19} />
             </span>
-            <span className="tek-stat-change">GROUP POOL</span>
+            <span className="tek-stat-change">
+              {(activeGroup?.name || "GROUP").toUpperCase()}
+            </span>
           </div>
           <span className="tek-stat-label">TOTAL SHARED SPEND</span>
           <h2 className="ll-tabular">{formatCurrency(totalSharedSpend)}</h2>
@@ -266,7 +498,7 @@ function Splits() {
           <span className="tek-stat-label">GROUP MEMBERS</span>
           <h2 className="ll-tabular">{members.length}</h2>
           <div className="tek-stat-foot">
-            Active in {lifestyleConfig.label.toLowerCase()} group
+            In {activeGroup?.name || "this group"}
           </div>
         </div>
 
@@ -275,14 +507,14 @@ function Splits() {
             <span className="tek-stat-icon expense">
               <Scale size={19} />
             </span>
-            <span className="tek-stat-change">MIN TRANSFERS</span>
+            <span className="tek-stat-change">SETTLEMENTS</span>
           </div>
-          <span className="tek-stat-label">SIMPLIFIED SETTLEMENTS</span>
+          <span className="tek-stat-label">TRANSFERS NEEDED</span>
           <h2 className="ll-tabular">{settlements.length}</h2>
           <div className="tek-stat-foot">
             {settlements.length === 0
               ? "Everyone is settled up"
-              : "Optimal transfers to clear all debts"}
+              : "Fewest payments to clear all balances"}
           </div>
         </div>
       </section>
@@ -294,18 +526,18 @@ function Splits() {
           <section className="bento-card bento-3d-card bento-stagger-4">
             <div className="bento-card-header">
               <div>
-                <h3>Simplified settlement plan</h3>
+                <h3>Who pays whom</h3>
                 <p className="bento-subtle-text">
-                  Greedy debt minimization cuts redundant back-and-forth payments.
+                  The fewest transfers needed so everyone gets paid back.
                 </p>
               </div>
               <span className="bento-algo-badge">
-                <Sparkles size={13} /> Min-Transfer
+                <Sparkles size={13} /> Simplified
               </span>
             </div>
 
             {loading ? (
-              <p className="bento-subtle-text">Calculating optimal transfers...</p>
+              <p className="bento-subtle-text">Calculating balances...</p>
             ) : settlements.length === 0 ? (
               <div className="bento-settled-box">
                 <CheckCircle2 size={24} />
@@ -369,7 +601,7 @@ function Splits() {
               <div>
                 <h3>Group members &amp; net balances</h3>
                 <p className="bento-subtle-text">
-                  Add roommates, family members, or trip guests.
+                  Add people in &ldquo;{activeGroup?.name || "this group"}&rdquo;.
                 </p>
               </div>
             </div>
@@ -394,7 +626,7 @@ function Splits() {
 
             {memberBalances.length === 0 ? (
               <p className="bento-subtle-text">
-                No members yet. Add yourself and a friend to get started.
+                No members in this group yet. Add yourself and a friend to get started.
               </p>
             ) : (
               <div className="bento-member-list">
@@ -461,7 +693,7 @@ function Splits() {
               <div>
                 <h3>Log shared expense</h3>
                 <p className="bento-subtle-text">
-                  Choose who paid and who splits the bill equally.
+                  Split equally or enter exact amounts per person.
                 </p>
               </div>
             </div>
@@ -471,7 +703,7 @@ function Splits() {
                 <Users size={22} />
                 <div>
                   <strong>Add at least 2 members first</strong>
-                  <p>Once two or more people are in the group, you can split any shared bill here.</p>
+                  <p>Once two or more people are in this group, you can split any shared bill here.</p>
                 </div>
               </div>
             ) : (
@@ -488,7 +720,7 @@ function Splits() {
                     />
                   </label>
                   <label>
-                    <span>Total Amount ({currency || "INR"})</span>
+                    <span>Total Amount ({currency || "USD"})</span>
                     <input
                       type="number"
                       min="0.01"
@@ -544,14 +776,51 @@ function Splits() {
                   </label>
                 </div>
 
+                {/* SPLIT MODE TOGGLE */}
+                <div className="ll-split-mode-row">
+                  <div className="bento-range-tabs" role="group" aria-label="Split method">
+                    <button
+                      type="button"
+                      className={splitMode === "equal" ? "active" : ""}
+                      onClick={() => handleSwitchSplitMode("equal")}
+                    >
+                      Split equally
+                    </button>
+                    <button
+                      type="button"
+                      className={splitMode === "exact" ? "active" : ""}
+                      onClick={() => handleSwitchSplitMode("exact")}
+                    >
+                      Exact amounts
+                    </button>
+                  </div>
+
+                  {splitMode === "equal" && perPersonPreview > 0 && (
+                    <strong className="ll-split-preview-amt ll-tabular">
+                      {formatCurrency(perPersonPreview)} / person
+                    </strong>
+                  )}
+
+                  {splitMode === "exact" && numericTotal > 0 && (
+                    <strong
+                      className={`ll-split-preview-amt ll-tabular ${
+                        Math.abs(exactDiff) <= 0.05 ? "good" : "warn"
+                      }`}
+                    >
+                      {Math.abs(exactDiff) <= 0.05
+                        ? "Matches total"
+                        : exactDiff > 0
+                          ? `${formatCurrency(exactDiff)} left`
+                          : `${formatCurrency(Math.abs(exactDiff))} over`}
+                    </strong>
+                  )}
+                </div>
+
                 <div className="bento-split-participants">
                   <div className="bento-split-participants-head">
-                    <span>Split equally among ({splitMemberIds.length} selected)</span>
-                    {perPersonPreview > 0 && (
-                      <strong className="ll-tabular">
-                        {formatCurrency(perPersonPreview)} / person
-                      </strong>
-                    )}
+                    <span>
+                      Participants ({splitMemberIds.length} selected)
+                    </span>
                   </div>
 
                   <div className="bento-chip-row">
@@ -573,6 +842,61 @@ function Splits() {
                       );
                     })}
                   </div>
+
+                  {splitMode === "exact" && splitMemberIds.length > 0 && (
+                    <div className="ll-exact-shares-grid">
+                      {members
+                        .filter((m) => splitMemberIds.includes(m.id))
+                        .map((m) => (
+                          <label key={m.id} className="ll-exact-share-field">
+                            <span>{m.name}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              placeholder="0.00"
+                              value={exactShares[String(m.id)] ?? ""}
+                              onChange={(e) =>
+                                setExactShares((prev) => ({
+                                  ...prev,
+                                  [String(m.id)]: e.target.value,
+                                }))
+                              }
+                            />
+                          </label>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* OPTIONAL SYNC TO PERSONAL TRANSACTIONS */}
+                <div className="ll-personal-sync-box">
+                  <label className="bento-checkbox-row" style={{ marginTop: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={logPersonalShare}
+                      onChange={(e) => setLogPersonalShare(e.target.checked)}
+                    />
+                    <span>Also add my share to my personal Transactions</span>
+                  </label>
+
+                  {logPersonalShare && members.length > 0 && (
+                    <label className="ll-personal-member-pick">
+                      <span>Count share for:</span>
+                      <select
+                        value={personalMemberId}
+                        onChange={(e) => setPersonalMemberId(e.target.value)}
+                      >
+                        {members
+                          .filter((m) => splitMemberIds.includes(m.id))
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
                 </div>
 
                 <button
@@ -599,7 +923,7 @@ function Splits() {
             {expenses.length === 0 ? (
               <div className="bento-empty-mini">
                 <Receipt size={22} />
-                <p>No shared bills recorded yet.</p>
+                <p>No shared bills recorded in this group yet.</p>
               </div>
             ) : (
               <div className="bento-shared-history">
@@ -613,7 +937,9 @@ function Splits() {
                       <span>
                         {exp.isSettlement
                           ? `Recorded settlement · ${exp.date}`
-                          : `Paid by ${exp.paidByName} · Split among ${exp.splitMemberNames.join(", ")} · ${exp.date}`}
+                          : `Paid by ${exp.paidByName} · ${
+                              exp.splitMode === "exact" ? "Custom split" : "Equal split"
+                            } (${exp.splitMemberNames.join(", ")}) · ${exp.date}`}
                       </span>
                     </div>
 
@@ -648,14 +974,18 @@ function Splits() {
       <ConfirmModal
         open={Boolean(pendingDelete)}
         title={
-          pendingDelete?.kind === "member"
-            ? "Remove Group Member"
-            : "Delete Shared Entry"
+          pendingDelete?.kind === "group"
+            ? "Delete Split Group"
+            : pendingDelete?.kind === "member"
+              ? "Remove Group Member"
+              : "Delete Shared Entry"
         }
         message={
-          pendingDelete?.kind === "member"
-            ? `Remove "${pendingDelete.label}" from this group? Any bills paid by them will also be removed.`
-            : `Permanently delete "${pendingDelete?.label || "this entry"}"?`
+          pendingDelete?.kind === "group"
+            ? `Delete the "${pendingDelete.label}" group and all its members and shared bills?`
+            : pendingDelete?.kind === "member"
+              ? `Remove "${pendingDelete.label}" from this group? Any bills paid by them will also be removed.`
+              : `Permanently delete "${pendingDelete?.label || "this entry"}"?`
         }
         confirmLabel="Remove"
         danger

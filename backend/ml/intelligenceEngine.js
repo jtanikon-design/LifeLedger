@@ -172,11 +172,33 @@ function detectRecurringBills(transactions = []) {
       ...amounts.map((a) => Math.abs(a - meanAmt) / Math.max(meanAmt, 1))
     );
 
-    // Allow up to 35% variance (covers utilities & gradual price hikes)
-    if (maxDevRatio > 0.35) continue;
-
     const latest = sorted[sorted.length - 1];
     const earliest = sorted[0];
+
+    // Discretionary categories (shopping, dining, groceries, transit) shouldn't be
+    // treated as recurring subscriptions unless the price is fixed or title is a membership/plan
+    const discretionaryCats = new Set([
+      "food & dining",
+      "groceries",
+      "shopping",
+      "transport",
+      "transportation",
+      "dining",
+      "travel",
+    ]);
+    const titleLower = latest.title.toLowerCase();
+    const looksLikeSubscription =
+      /(subscription|membership|plan|pass|rent|internet|fiber|cloud|utility|utilities|insurance|gym|fitness|netflix|spotify|prime|saas|hosting|phone|mobile|electricity|water|emi|loan)/i.test(
+        titleLower
+      );
+
+    if (discretionaryCats.has(latest.category.toLowerCase()) && !looksLikeSubscription) {
+      // Only allow if amount is virtually identical every cycle (e.g. fixed meal plan / transit pass)
+      if (maxDevRatio > 0.03) continue;
+    }
+
+    // Allow up to 28% variance for utilities & gradual subscription price hikes
+    if (maxDevRatio > 0.28) continue;
 
     // Skip stale recurring entries older than 75 days
     const daysSinceLast = daysBetween(latest.dateObj, now);

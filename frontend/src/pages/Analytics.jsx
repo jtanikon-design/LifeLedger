@@ -882,8 +882,13 @@ function Analytics() {
         )} per day.`,
       }));
 
+    const dailyAverage = daysElapsed > 0 ? totalSpent / daysElapsed : 0;
+
     return {
       totalSpent,
+      dailyAverage,
+      daysElapsed,
+      daysInMonth,
       projectedTotal,
       remainingEstimate,
       budgetPredictions,
@@ -967,14 +972,18 @@ function Analytics() {
       pageClassName="tek-transactions tek-analytics"
       headerAction={
         <div className="tek-period-selector" role="group" aria-label="Analytics period">
-          {["1M", "3M", "6M"].map((item) => (
+          {[
+            { value: "1M", label: "1 month" },
+            { value: "3M", label: "3 months" },
+            { value: "6M", label: "6 months" },
+          ].map((item) => (
             <button
-              key={item}
-              className={period === item ? "active" : ""}
-              onClick={() => setPeriod(item)}
+              key={item.value}
+              className={period === item.value ? "active" : ""}
+              onClick={() => setPeriod(item.value)}
               type="button"
             >
-              {item}
+              {item.label}
             </button>
           ))}
         </div>
@@ -1184,165 +1193,235 @@ function Analytics() {
       </section>
 
       {/* 3. SPENDING PACE & ACTION PLAN */}
-      <section className="tek-analytics-insights">
-        <div className="section-heading">
-          <div>
-            <span className="section-eyebrow">MONTH-END PACE</span>
+      <section className="tek-panel pace-section">
+        {/* TIER 1: PLAIN-ENGLISH FORECAST SUMMARY */}
+        <div className="pace-header">
+          <div className="pace-header-copy">
+            <span className="tek-section-eyebrow">MONTH-END PACE</span>
             <h2>Spending forecast &amp; action plan</h2>
-            <p>
-              Estimated end-of-month spending based on your current daily pace.
+            <p className="ll-tabular">
+              At your current pace of{" "}
+              <strong>{formatCurrency(predictiveSpending.dailyAverage)}/day</strong>{" "}
+              (Day {predictiveSpending.daysElapsed} of {predictiveSpending.daysInMonth}),
+              you&apos;re projected to finish the month around{" "}
+              <strong>{formatCurrency(predictiveSpending.projectedTotal)}</strong>.
             </p>
           </div>
 
-          <span className="status-badge">
-            <Activity size={14} /> {predictiveSpending.recoveryStatus}
-          </span>
-        </div>
-
-        <div className="analytics-stats-grid">
-          <div className="analytics-stat-card">
-            <span>PROJECTED MONTH-END SPEND</span>
-            <h3 className="ll-tabular">{formatCurrency(predictiveSpending.projectedTotal)}</h3>
-            <p>
-              Expected remaining: {formatCurrency(predictiveSpending.remainingEstimate)} ({predictiveSpending.recoveryDaysRemaining}d left)
-            </p>
-          </div>
-
-          <div className="analytics-stat-card">
-            <span>DAILY ADJUSTMENT TARGET</span>
-            <h3
-              className="ll-tabular"
-              style={{
-                color:
-                  predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
-                    ? "#10d990"
-                    : "var(--bento-accent, #ff5226)",
-              }}
-            >
+          <div
+            className={`pace-status-tag ${
+              predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                ? "good"
+                : predictiveSpending.recoveryStatus === "RECOVERY REQUIRED"
+                  ? "danger"
+                  : "warning"
+            }`}
+          >
+            <Activity size={14} />
+            <span>
               {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
                 ? "On track"
-                : `-${formatCurrency(predictiveSpending.recoveryDailyTarget)}/day`}
-            </h3>
-            <p>
-              {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
-                ? "Projected spending is within all tracked budgets"
-                : `Trim ${formatCurrency(predictiveSpending.potentialSavings)} total to stay on limit`}
-            </p>
-          </div>
-
-          <div className="analytics-stat-card">
-            <span>BUDGETS NEEDING ATTENTION</span>
-            <h3 className="ll-tabular">{predictiveSpending.warnings.length}</h3>
-            <p>Approaching or projected over limit</p>
+                : predictiveSpending.recoveryStatus === "RECOVERY REQUIRED"
+                  ? "Over pace"
+                  : "Month-end review"}
+            </span>
           </div>
         </div>
 
-        <div className="bento-two-col" style={{ marginTop: "20px" }}>
-          <div className="tek-panel">
-            <div className="panel-header">
-              <div>
-                <span className="section-eyebrow">BUDGET WATCH</span>
-                <h3>Projected budget status</h3>
+        <div className="pace-summary-strip">
+          <div className="pace-summary-col">
+            <span className="pace-summary-label">Spent so far</span>
+            <strong className="pace-summary-value ll-tabular">
+              {formatCurrency(predictiveSpending.totalSpent)}
+            </strong>
+            <span className="pace-summary-sub ll-tabular">
+              Day {predictiveSpending.daysElapsed} of {predictiveSpending.daysInMonth} (
+              {Math.round(
+                (predictiveSpending.daysElapsed /
+                  Math.max(1, predictiveSpending.daysInMonth)) *
+                  100
+              )}
+              % of month)
+            </span>
+          </div>
+
+          <div className="pace-summary-col">
+            <span className="pace-summary-label">Projected month-end</span>
+            <strong className="pace-summary-value ll-tabular">
+              {formatCurrency(predictiveSpending.projectedTotal)}
+            </strong>
+            <span className="pace-summary-sub ll-tabular">
+              +{formatCurrency(predictiveSpending.remainingEstimate)} est. over next{" "}
+              {predictiveSpending.recoveryDaysRemaining}{" "}
+              {predictiveSpending.recoveryDaysRemaining === 1 ? "day" : "days"}
+            </span>
+          </div>
+
+          <div className="pace-summary-col">
+            <span className="pace-summary-label">Daily adjustment</span>
+            <strong
+              className={`pace-summary-value ll-tabular ${
+                predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                  ? "is-good"
+                  : "is-danger"
+              }`}
+            >
+              {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                ? "No cut needed"
+                : `Cut ${formatCurrency(predictiveSpending.recoveryDailyTarget)}/day`}
+            </strong>
+            <span className="pace-summary-sub">
+              {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                ? `${predictiveSpending.budgetPredictions.length} tracked ${
+                    predictiveSpending.budgetPredictions.length === 1 ? "budget" : "budgets"
+                  } within limit`
+                : `Saves ${formatCurrency(predictiveSpending.potentialSavings)} to stay on budget`}
+            </span>
+          </div>
+        </div>
+
+        {/* TIER 2: SCANNABLE 3-COLUMN BUDGET PACE TABLE */}
+        <div className="pace-tier">
+          <div className="pace-tier-head">
+            <div>
+              <h3>Budget pace by category</h3>
+              <p>
+                Compares what you&apos;ve spent so far against where each budget is headed by month-end.
+              </p>
+            </div>
+            <span className="pace-tier-count ll-tabular">
+              {predictiveSpending.warnings.length === 0
+                ? `All ${predictiveSpending.budgetPredictions.length} on track`
+                : `${predictiveSpending.warnings.length} of ${predictiveSpending.budgetPredictions.length} need attention`}
+            </span>
+          </div>
+
+          {predictiveSpending.budgetPredictions.length > 0 ? (
+            <div className="pace-table">
+              <div className="pace-table-head">
+                <span>Category &amp; spent</span>
+                <span>Projected usage</span>
+                <span className="pace-col-right">Month-end forecast</span>
               </div>
-              <ShieldCheck size={19} />
+
+              {predictiveSpending.budgetPredictions.map((budget) => {
+                const pct = Math.round(budget.projectedUsage || 0);
+                const overBy = Math.max(0, (budget.projected || 0) - (budget.limit || 0));
+                const tone =
+                  budget.status === "OVER BUDGET" ||
+                  budget.status === "BREACH PREDICTED" ||
+                  pct >= 100
+                    ? "danger"
+                    : budget.status === "NEAR LIMIT" || pct >= 80
+                      ? "warning"
+                      : "good";
+                const statusCopy =
+                  overBy > 0
+                    ? `Over by ${formatCurrency(overBy)}`
+                    : budget.status === "NEAR LIMIT" || pct >= 80
+                      ? "Near limit"
+                      : "On track";
+
+                return (
+                  <div key={budget.id} className="pace-table-row">
+                    <div className="pace-cell-cat">
+                      <strong>{budget.category}</strong>
+                      <span className="ll-tabular">
+                        {formatCurrency(budget.spent)} of {formatCurrency(budget.limit)} spent
+                      </span>
+                    </div>
+
+                    <div className="pace-cell-bar">
+                      <div className="pace-progress-track">
+                        <div
+                          className={`pace-progress-fill ${tone}`}
+                          style={{ width: `${Math.min(Math.max(pct, 2), 100)}%` }}
+                        />
+                      </div>
+                      <span className={`pace-bar-pct ${tone} ll-tabular`}>{pct}%</span>
+                    </div>
+
+                    <div className="pace-cell-forecast">
+                      <strong className="ll-tabular">
+                        {formatCurrency(budget.projected)}
+                      </strong>
+                      <span className={`pace-budget-status ${tone}`}>{statusCopy}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="bento-muted-note">
+              Create a budget to track projected month-end limits and early warnings.
+            </p>
+          )}
+        </div>
+
+        {/* TIER 3: WHAT TO DO NEXT & SPENDING SPIKES */}
+        <div className="pace-bottom-grid">
+          <div className="pace-subblock">
+            <div className="pace-subblock-head">
+              <div>
+                <h3>What to do next</h3>
+                <p className="pace-recommendation">{predictiveSpending.recommendation}</p>
+              </div>
+              <span className="pace-head-icon" aria-hidden="true">
+                <Zap size={17} />
+              </span>
             </div>
 
-            {predictiveSpending.budgetPredictions.length > 0 ? (
-              <div className="budget-monitor-list">
-                {predictiveSpending.budgetPredictions.map((budget) => (
-                  <div key={budget.id} className="budget-monitor-item">
-                    <div className="budget-monitor-top">
-                      <strong>{budget.category}</strong>
-                      <span>{budget.status}</span>
-                    </div>
-
-                    <div className="budget-progress-track">
-                      <div
-                        className="budget-progress-fill"
-                        style={{
-                          width: `${Math.min(budget.projectedUsage, 100)}%`,
-                        }}
-                      />
-                    </div>
-
-                    <div className="budget-monitor-bottom">
-                      <span className="ll-tabular">
-                        Spent: {formatCurrency(budget.spent)} / {formatCurrency(budget.limit)}
-                      </span>
-                      <span className="ll-tabular">
-                        Projected: {formatCurrency(budget.projected)}
-                      </span>
+            {predictiveSpending.spendingActions.length > 0 && (
+              <div className="pace-action-list">
+                {predictiveSpending.spendingActions.slice(0, 3).map((action, idx) => (
+                  <div key={action.id} className="pace-action-row">
+                    <span className="pace-step-num ll-tabular">{idx + 1}</span>
+                    <div className="pace-action-body">
+                      <div className="pace-action-row-top">
+                        <strong>{action.category}</strong>
+                        <span className="pace-action-save ll-tabular">
+                          Save {formatCurrency(action.potentialSavings)}
+                        </span>
+                      </div>
+                      <p>{action.action}</p>
                     </div>
                   </div>
                 ))}
               </div>
-            ) : (
-              <p className="bento-muted-note">
-                Create a budget to track projected limits and get early warnings.
-              </p>
             )}
           </div>
 
-          <div className="bento-stack-col">
-            <div className="tek-panel">
-              <div className="panel-header">
-                <div>
-                  <span className="section-eyebrow">ACTION PLAN</span>
-                  <h3>Recommended adjustments</h3>
-                </div>
-                <Zap size={19} />
-              </div>
-
-              <p className="bento-readable-p" style={{ marginBottom: 14 }}>
-                {predictiveSpending.recommendation}
-              </p>
-
-              {predictiveSpending.spendingActions.length > 0 && (
-                <div className="bento-action-list">
-                  {predictiveSpending.spendingActions.slice(0, 3).map((action) => (
-                    <div key={action.id} className="analytics-stat-card">
-                      <div className="bento-action-top">
-                        <span className="section-eyebrow">{action.priority}</span>
-                        <strong className="ll-tabular" style={{ color: "var(--bento-accent, #ff5226)" }}>
-                          Save {formatCurrency(action.potentialSavings)}
-                        </strong>
-                      </div>
-                      <h4>{action.category}</h4>
-                      <p>{action.action}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="tek-panel">
-              <div className="panel-header">
-                <div>
-                  <span className="section-eyebrow">ANOMALIES</span>
-                  <h3>Unusual spending spikes</h3>
-                </div>
-                <Activity size={19} />
-              </div>
-
-              {predictiveSpending.unusualSpending.length > 0 ? (
-                <div className="budget-monitor-list">
-                  {predictiveSpending.unusualSpending.map((item) => (
-                    <div key={item.category} className="budget-monitor-item">
-                      <strong>{item.category}</strong>
-                      <p className="bento-readable-p">
-                        Roughly {Math.round(item.increase)}% above your 3-month average.
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="bento-muted-note">
-                  {predictiveSpending.hasHistoricalData
-                    ? "No unusual spending spikes detected this month."
-                    : "Add transactions over at least two months to spot spending spikes."}
+          <div className="pace-subblock pace-spikes-col">
+            <div className="pace-subblock-head">
+              <div>
+                <h3>Unusual spending spikes</h3>
+                <p className="pace-recommendation">
+                  Categories trending 30%+ higher than your 3-month average.
                 </p>
-              )}
+              </div>
+              <span className="pace-head-icon" aria-hidden="true">
+                <ShieldCheck size={17} />
+              </span>
             </div>
+
+            {predictiveSpending.unusualSpending.length > 0 ? (
+              <div className="pace-anomaly-list">
+                {predictiveSpending.unusualSpending.map((item) => (
+                  <div key={item.category} className="pace-anomaly-row">
+                    <strong>{item.category}</strong>
+                    <span className="pace-anomaly-delta ll-tabular">
+                      +{Math.round(item.increase)}% above average
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="pace-calm-note">
+                {predictiveSpending.hasHistoricalData
+                  ? "Everything looks steady — no unusual spending spikes this month."
+                  : "Log at least two months of transactions to detect spending spikes."}
+              </p>
+            )}
           </div>
         </div>
       </section>

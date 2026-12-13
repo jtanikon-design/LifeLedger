@@ -9,11 +9,60 @@ import {
   ShieldCheck,
   TrendingUp,
   Flag,
+  Clock,
+  AlertTriangle,
 } from "lucide-react";
 
 import { useFinance } from "../context/FinanceContext";
 import AppShell from "../components/AppShell";
 import ConfirmModal from "../components/ConfirmModal";
+
+function getGoalPaceInfo(deadline, remaining, completed, formatCurrency) {
+  if (completed) {
+    return { tone: "good", text: "Goal reached — great work!" };
+  }
+  if (!deadline) {
+    return { tone: "neutral", text: "Set a target date to calculate monthly pace" };
+  }
+
+  const parsed = new Date(`${deadline}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.ceil((parsed - today) / (1000 * 60 * 60 * 24));
+
+  if (diffDays < 0) {
+    const overdueDays = Math.abs(diffDays);
+    return {
+      tone: "danger",
+      text: `Deadline passed ${overdueDays} day${overdueDays === 1 ? "" : "s"} ago · ${formatCurrency(remaining)} still needed`,
+    };
+  }
+
+  if (diffDays === 0) {
+    return {
+      tone: "warning",
+      text: `Due today · ${formatCurrency(remaining)} remaining`,
+    };
+  }
+
+  if (diffDays <= 30) {
+    return {
+      tone: "warning",
+      text: `Due in ${diffDays} day${diffDays === 1 ? "" : "s"} · Save ${formatCurrency(remaining)} this month`,
+    };
+  }
+
+  const monthsLeft = Math.max(1, diffDays / 30.4375);
+  const perMonth = remaining / monthsLeft;
+  return {
+    tone: "info",
+    text: `Save ${formatCurrency(perMonth)} / month to hit your deadline`,
+  };
+}
 
 function Goals() {
   const {
@@ -348,6 +397,12 @@ function Goals() {
             const remaining = Math.max(target - saved, 0);
             const completed = target > 0 && saved >= target;
             const color = goal.color || goalColors[index % goalColors.length];
+            const paceInfo = getGoalPaceInfo(
+              goal.deadline,
+              remaining,
+              completed,
+              formatCurrency
+            );
 
             return (
               <article className="tek-goal-card" key={goal.id}>
@@ -421,6 +476,17 @@ function Goals() {
                     {formatCurrency(remaining)} LEFT
                   </span>
                 </div>
+
+                {paceInfo && (
+                  <div className={`ll-goal-pace-row ${paceInfo.tone}`}>
+                    {paceInfo.tone === "danger" ? (
+                      <AlertTriangle size={13} />
+                    ) : (
+                      <Clock size={13} />
+                    )}
+                    <span className="ll-tabular">{paceInfo.text}</span>
+                  </div>
+                )}
 
                 <div className="tek-goal-deadline">
                   <CalendarDays size={14} />

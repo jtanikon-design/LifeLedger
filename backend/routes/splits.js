@@ -16,18 +16,50 @@ const MEMBER_COLORS = [
   "#14b8a6",
 ];
 
+function ensureUserHasGroup(userId) {
+  let groups = db
+    .prepare(
+      `SELECT id, name, created_at
+       FROM split_groups
+       WHERE user_id = ?
+       ORDER BY id ASC`
+    )
+    .all(userId);
+
+  if (groups.length === 0) {
+    const created = db
+      .prepare(`INSERT INTO split_groups (user_id, name) VALUES (?, 'General')`)
+      .run(userId);
+    groups = [
+      {
+        id: created.lastInsertRowid,
+        name: "General",
+        created_at: new Date().toISOString(),
+      },
+    ];
+  }
+  return groups;
+}
+
+function resolveGroupId(userId, requestedGroupId) {
+  const groups = ensureUserHasGroup(userId);
+  const parsed = Number(requestedGroupId);
+  if (Number.isSafeInteger(parsed) && parsed > 0) {
+    const match = groups.find((g) => g.id === parsed);
+    if (match) return { groups, activeGroupId: match.id };
+  }
+  return { groups, activeGroupId: groups[0].id };
+}
+
 /**
- * Greedy Debt Simplification Algorithm
- * Computes the minimum number of peer-to-peer transfers to settle all net balances.
- * Time Complexity: O(N log N) where N is the number of group members.
+ * Computes net balances and the minimum number of transfers needed to settle a group.
+ * Supports both equal splits and custom exact-amount shares (split_shares JSON).
  */
 function computeDebtSimplification(members, expenses) {
   const balances = new Map();
-  const memberMap = new Map();
 
   members.forEach((m) => {
     balances.set(m.id, 0);
-    memberMap.set(m.id, m);
   });
 
   let totalSharedSpend = 0;
@@ -52,13 +84,38 @@ function computeDebtSimplification(members, expenses) {
       totalSharedSpend += amount;
     }
 
-    // Payer is credited with the full amount paid
+    // Credit payer with full amount paid
     balances.set(
       exp.paid_by_member_id,
       balances.get(exp.paid_by_member_id) + amount
     );
 
-    // Each participant in the split owes an equal share
+    // Check for custom exact shares
+    let customShares = null;
+    if (exp.split_shares) {
+      try {
+        const parsed = JSON.parse(exp.split_shares);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          customShares = parsed;
+        }
+      } catch {
+        customShares = null;
+      }
+    }
+
+    if (customShares) {
+      let applied = false;
+      validSplitIds.forEach((memberId) => {
+        const shareVal = Number(customShares[String(memberId)] ?? customShares[memberId]);
+        if (Number.isFinite(shareVal) && shareVal > 0) {
+          balances.set(memberId, balances.get(memberId) - shareVal);
+          applied = true;
+        }
+      });
+      if (applied) return;
+    }
+
+    // Equal split fallback
     const share = amount / validSplitIds.length;
     validSplitIds.forEach((memberId) => {
       balances.set(memberId, balances.get(memberId) - share);
@@ -72,7 +129,6 @@ function computeDebtSimplification(members, expenses) {
     netBalance: Math.round((balances.get(m.id) || 0) * 100) / 100,
   }));
 
-  // Partition into debtors (negative balance) and creditors (positive balance)
   const debtors = [];
   const creditors = [];
 
@@ -84,7 +140,6 @@ function computeDebtSimplification(members, expenses) {
     }
   });
 
-  // Sort descending by magnitude for minimal transfers
   debtors.sort((a, b) => b.remaining - a.remaining);
   creditors.sort((a, b) => b.remaining - a.remaining);
 
@@ -123,24 +178,35 @@ function computeDebtSimplification(members, expenses) {
   };
 }
 
-function getSplitPayload(userId) {
-  const members = db
+function getSplitPayload(userId, requestedGroupId) {
+  const { groups, activeGroupId } = resolveGroupId(userId, requestedGroupId);
+
+  const groupCounts = new Map();
+  const memberCountRows = db
     .prepare(
-      `SELECT id, name, avatar_color, created_at
-       FROM group_members
-       WHERE user_id = ?
-       ORDER BY id ASC`
+      `SELECT group_id, COUNT(*) AS cnt FROM group_members
+       WHERE user_id = ? GROUP BY group_id`
     )
     .all(userId);
+  memberCountRows.forEach((r) => groupCounts.set(r.group_id, r.cnt));
+
+  const members = db
+    .prepare(
+      `SELECT id, name, avatar_color, group_id, created_at
+       FROM group_members
+       WHERE user_id = ? AND group_id = ?
+       ORDER BY id ASC`
+    )
+    .all(userId, activeGroupId);
 
   const rawExpenses = db
     .prepare(
       `SELECT *
        FROM group_expenses
-       WHERE user_id = ?
+       WHERE user_id = ? AND group_id = ?
        ORDER BY date DESC, id DESC`
     )
-    .all(userId);
+    .all(userId, activeGroupId);
 
   const memberLookup = new Map(members.map((m) => [m.id, m]));
 
@@ -152,8 +218,18 @@ function getSplitPayload(userId) {
       splitMemberIds = [];
     }
 
+    let splitShares = null;
+    if (e.split_shares) {
+      try {
+        splitShares = JSON.parse(e.split_shares);
+      } catch {
+        splitShares = null;
+      }
+    }
+
     return {
       id: e.id,
+      groupId: e.group_id,
       title: e.title,
       amount: Number(e.amount),
       paidByMemberId: e.paid_by_member_id,
@@ -162,6 +238,8 @@ function getSplitPayload(userId) {
       splitMemberNames: splitMemberIds
         .map((id) => memberLookup.get(id)?.name)
         .filter(Boolean),
+      splitShares,
+      splitMode: splitShares ? "exact" : "equal",
       category: e.category || "Shared",
       date: e.date,
       isSettlement: Boolean(e.is_settlement),
@@ -171,20 +249,27 @@ function getSplitPayload(userId) {
   const summary = computeDebtSimplification(members, rawExpenses);
 
   return {
+    groups: groups.map((g) => ({
+      id: g.id,
+      name: g.name,
+      memberCount: groupCounts.get(g.id) || 0,
+    })),
+    activeGroupId,
     members: members.map((m) => ({
       id: m.id,
       name: m.name,
       avatarColor: m.avatar_color,
+      groupId: m.group_id,
     })),
     expenses,
     ...summary,
   };
 }
 
-// GET /api/splits
+// GET /api/splits?groupId=...
 router.get("/", (req, res) => {
   try {
-    const data = getSplitPayload(req.user.id);
+    const data = getSplitPayload(req.user.id, req.query.groupId);
     return res.json({ success: true, ...data });
   } catch (error) {
     console.error("Fetch splits error:", error);
@@ -195,10 +280,91 @@ router.get("/", (req, res) => {
   }
 });
 
+// POST /api/splits/groups
+router.post("/groups", (req, res) => {
+  try {
+    const { name } = req.body || {};
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 60) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a group name (up to 60 characters).",
+      });
+    }
+
+    const existingCount = db
+      .prepare("SELECT COUNT(*) as count FROM split_groups WHERE user_id = ?")
+      .get(req.user.id).count;
+
+    if (existingCount >= 15) {
+      return res.status(400).json({
+        success: false,
+        message: "Maximum 15 split groups allowed.",
+      });
+    }
+
+    const created = db
+      .prepare(`INSERT INTO split_groups (user_id, name) VALUES (?, ?)`)
+      .run(req.user.id, name.trim());
+
+    const data = getSplitPayload(req.user.id, created.lastInsertRowid);
+    return res.status(201).json({ success: true, ...data });
+  } catch (error) {
+    console.error("Create split group error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to create split group.",
+    });
+  }
+});
+
+// DELETE /api/splits/groups/:id
+router.delete("/groups/:id", (req, res) => {
+  try {
+    const groupId = Number(req.params.id);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid group ID.",
+      });
+    }
+
+    const totalGroups = db
+      .prepare("SELECT COUNT(*) as count FROM split_groups WHERE user_id = ?")
+      .get(req.user.id).count;
+
+    if (totalGroups <= 1) {
+      return res.status(400).json({
+        success: false,
+        message: "You need at least one split group.",
+      });
+    }
+
+    const result = db
+      .prepare("DELETE FROM split_groups WHERE id = ? AND user_id = ?")
+      .run(groupId, req.user.id);
+
+    if (result.changes === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Group not found.",
+      });
+    }
+
+    const data = getSplitPayload(req.user.id);
+    return res.json({ success: true, ...data });
+  } catch (error) {
+    console.error("Delete split group error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to delete group.",
+    });
+  }
+});
+
 // POST /api/splits/members
 router.post("/members", (req, res) => {
   try {
-    const { name, avatarColor } = req.body || {};
+    const { name, avatarColor, groupId } = req.body || {};
     if (typeof name !== "string" || !name.trim() || name.trim().length > 60) {
       return res.status(400).json({
         success: false,
@@ -206,14 +372,18 @@ router.post("/members", (req, res) => {
       });
     }
 
+    const { activeGroupId } = resolveGroupId(req.user.id, groupId);
+
     const existingCount = db
-      .prepare("SELECT COUNT(*) as count FROM group_members WHERE user_id = ?")
-      .get(req.user.id).count;
+      .prepare(
+        "SELECT COUNT(*) as count FROM group_members WHERE user_id = ? AND group_id = ?"
+      )
+      .get(req.user.id, activeGroupId).count;
 
     if (existingCount >= 25) {
       return res.status(400).json({
         success: false,
-        message: "Maximum 25 members per group workspace.",
+        message: "Maximum 25 members per group.",
       });
     }
 
@@ -223,11 +393,11 @@ router.post("/members", (req, res) => {
         : MEMBER_COLORS[existingCount % MEMBER_COLORS.length];
 
     db.prepare(
-      `INSERT INTO group_members (user_id, name, avatar_color)
-       VALUES (?, ?, ?)`
-    ).run(req.user.id, name.trim(), safeColor);
+      `INSERT INTO group_members (user_id, group_id, name, avatar_color)
+       VALUES (?, ?, ?, ?)`
+    ).run(req.user.id, activeGroupId, name.trim(), safeColor);
 
-    const data = getSplitPayload(req.user.id);
+    const data = getSplitPayload(req.user.id, activeGroupId);
     return res.status(201).json({ success: true, ...data });
   } catch (error) {
     console.error("Add split member error:", error);
@@ -249,18 +419,23 @@ router.delete("/members/:id", (req, res) => {
       });
     }
 
-    const result = db
-      .prepare("DELETE FROM group_members WHERE id = ? AND user_id = ?")
-      .run(memberId, req.user.id);
+    const memberRow = db
+      .prepare("SELECT group_id FROM group_members WHERE id = ? AND user_id = ?")
+      .get(memberId, req.user.id);
 
-    if (result.changes === 0) {
+    if (!memberRow) {
       return res.status(404).json({
         success: false,
         message: "Member not found.",
       });
     }
 
-    const data = getSplitPayload(req.user.id);
+    db.prepare("DELETE FROM group_members WHERE id = ? AND user_id = ?").run(
+      memberId,
+      req.user.id
+    );
+
+    const data = getSplitPayload(req.user.id, memberRow.group_id);
     return res.json({ success: true, ...data });
   } catch (error) {
     console.error("Delete split member error:", error);
@@ -274,8 +449,19 @@ router.delete("/members/:id", (req, res) => {
 // POST /api/splits/expenses
 router.post("/expenses", (req, res) => {
   try {
-    const { title, amount, paidByMemberId, splitMemberIds, category, date } =
-      req.body || {};
+    const {
+      groupId,
+      title,
+      amount,
+      paidByMemberId,
+      splitMemberIds,
+      splitMode = "equal",
+      splitShares = null,
+      category,
+      date,
+      logPersonalShare = false,
+      personalMemberId = null,
+    } = req.body || {};
 
     const numAmount = Number(amount);
     const payerId = Number(paidByMemberId);
@@ -292,14 +478,19 @@ router.post("/expenses", (req, res) => {
     ) {
       return res.status(400).json({
         success: false,
-        message: "Please provide a title, positive amount, payer, and at least one participant.",
+        message:
+          "Please provide a title, positive amount, payer, and at least one participant.",
       });
     }
 
-    const userMembers = db
-      .prepare("SELECT id FROM group_members WHERE user_id = ?")
-      .all(req.user.id);
-    const ownedIds = new Set(userMembers.map((m) => m.id));
+    const { activeGroupId } = resolveGroupId(req.user.id, groupId);
+
+    const groupMembers = db
+      .prepare(
+        "SELECT id, name FROM group_members WHERE user_id = ? AND group_id = ?"
+      )
+      .all(req.user.id, activeGroupId);
+    const ownedIds = new Set(groupMembers.map((m) => m.id));
 
     const cleanSplitIds = [
       ...new Set(splitMemberIds.map(Number).filter((id) => ownedIds.has(id))),
@@ -308,8 +499,37 @@ router.post("/expenses", (req, res) => {
     if (!ownedIds.has(payerId) || cleanSplitIds.length === 0) {
       return res.status(400).json({
         success: false,
-        message: "Selected group members do not belong to your workspace.",
+        message: "Selected group members do not belong to this group.",
       });
+    }
+
+    const roundedTotal = Number(numAmount.toFixed(2));
+    let cleanSharesJson = null;
+    let cleanSharesMap = null;
+
+    if (splitMode === "exact" && splitShares && typeof splitShares === "object") {
+      cleanSharesMap = {};
+      let sum = 0;
+      for (const id of cleanSplitIds) {
+        const val = Number(splitShares[String(id)] ?? splitShares[id] ?? 0);
+        if (!Number.isFinite(val) || val < 0) {
+          return res.status(400).json({
+            success: false,
+            message: "Each custom share must be a valid non-negative number.",
+          });
+        }
+        const roundedVal = Math.round(val * 100) / 100;
+        cleanSharesMap[String(id)] = roundedVal;
+        sum += roundedVal;
+      }
+
+      if (Math.abs(sum - roundedTotal) > 0.05) {
+        return res.status(400).json({
+          success: false,
+          message: `Exact split amounts (${sum.toFixed(2)}) must add up to the total (${roundedTotal.toFixed(2)}).`,
+        });
+      }
+      cleanSharesJson = JSON.stringify(cleanSharesMap);
     }
 
     const safeDate =
@@ -317,24 +537,64 @@ router.post("/expenses", (req, res) => {
         ? date
         : new Date().toISOString().slice(0, 10);
 
-    db.prepare(
-      `INSERT INTO group_expenses
-       (user_id, title, amount, paid_by_member_id, split_member_ids, category, date, is_settlement)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0)`
-    ).run(
-      req.user.id,
-      title.trim(),
-      Number(numAmount.toFixed(2)),
-      payerId,
-      JSON.stringify(cleanSplitIds),
+    const cleanCategory =
       typeof category === "string" && category.trim()
         ? category.trim().slice(0, 80)
-        : "Shared",
-      safeDate
-    );
+        : "Shared";
 
-    const data = getSplitPayload(req.user.id);
-    return res.status(201).json({ success: true, ...data });
+    let personalTransactionAdded = false;
+
+    const saveSplit = db.transaction(() => {
+      db.prepare(
+        `INSERT INTO group_expenses
+         (user_id, group_id, title, amount, paid_by_member_id, split_member_ids, split_shares, category, date, is_settlement)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+      ).run(
+        req.user.id,
+        activeGroupId,
+        title.trim(),
+        roundedTotal,
+        payerId,
+        JSON.stringify(cleanSplitIds),
+        cleanSharesJson,
+        cleanCategory,
+        safeDate
+      );
+
+      if (logPersonalShare) {
+        const targetMemberId =
+          personalMemberId && cleanSplitIds.includes(Number(personalMemberId))
+            ? Number(personalMemberId)
+            : cleanSplitIds.includes(payerId)
+              ? payerId
+              : cleanSplitIds[0];
+
+        const myShare = cleanSharesMap
+          ? Number(cleanSharesMap[String(targetMemberId)] || 0)
+          : Math.round((roundedTotal / cleanSplitIds.length) * 100) / 100;
+
+        if (myShare > 0) {
+          db.prepare(
+            `INSERT INTO transactions (title, amount, type, category, date, user_id)
+             VALUES (?, ?, 'expense', ?, ?, ?)`
+          ).run(
+            `${title.trim()} (my share)`,
+            myShare,
+            cleanCategory === "Shared" ? "Other" : cleanCategory,
+            safeDate,
+            req.user.id
+          );
+          personalTransactionAdded = true;
+        }
+      }
+    });
+
+    saveSplit();
+
+    const data = getSplitPayload(req.user.id, activeGroupId);
+    return res
+      .status(201)
+      .json({ success: true, personalTransactionAdded, ...data });
   } catch (error) {
     console.error("Create split expense error:", error);
     return res.status(500).json({
@@ -344,10 +604,10 @@ router.post("/expenses", (req, res) => {
   }
 });
 
-// POST /api/splits/settle (Record a simplified settlement transfer between two members)
+// POST /api/splits/settle
 router.post("/settle", (req, res) => {
   try {
-    const { fromMemberId, toMemberId, amount } = req.body || {};
+    const { fromMemberId, toMemberId, amount, groupId } = req.body || {};
     const fromId = Number(fromMemberId);
     const toId = Number(toMemberId);
     const numAmount = Number(amount);
@@ -365,28 +625,32 @@ router.post("/settle", (req, res) => {
       });
     }
 
+    const { activeGroupId } = resolveGroupId(req.user.id, groupId);
+
     const members = db
-      .prepare("SELECT id, name FROM group_members WHERE user_id = ?")
-      .all(req.user.id);
+      .prepare(
+        "SELECT id, name FROM group_members WHERE user_id = ? AND group_id = ?"
+      )
+      .all(req.user.id, activeGroupId);
     const byId = new Map(members.map((m) => [m.id, m]));
 
     if (!byId.has(fromId) || !byId.has(toId)) {
       return res.status(404).json({
         success: false,
-        message: "Members not found.",
+        message: "Members not found in this group.",
       });
     }
 
     const title = `Settlement: ${byId.get(fromId).name} → ${byId.get(toId).name}`;
     const today = new Date().toISOString().slice(0, 10);
 
-    // Debtor pays creditor -> payer is fromId, split solely on toId
     db.prepare(
       `INSERT INTO group_expenses
-       (user_id, title, amount, paid_by_member_id, split_member_ids, category, date, is_settlement)
-       VALUES (?, ?, ?, ?, ?, 'Settlement', ?, 1)`
+       (user_id, group_id, title, amount, paid_by_member_id, split_member_ids, category, date, is_settlement)
+       VALUES (?, ?, ?, ?, ?, ?, 'Settlement', ?, 1)`
     ).run(
       req.user.id,
+      activeGroupId,
       title,
       Number(numAmount.toFixed(2)),
       fromId,
@@ -394,7 +658,7 @@ router.post("/settle", (req, res) => {
       today
     );
 
-    const data = getSplitPayload(req.user.id);
+    const data = getSplitPayload(req.user.id, activeGroupId);
     return res.status(201).json({ success: true, ...data });
   } catch (error) {
     console.error("Settle split error:", error);
@@ -416,18 +680,23 @@ router.delete("/expenses/:id", (req, res) => {
       });
     }
 
-    const result = db
-      .prepare("DELETE FROM group_expenses WHERE id = ? AND user_id = ?")
-      .run(expenseId, req.user.id);
+    const row = db
+      .prepare("SELECT group_id FROM group_expenses WHERE id = ? AND user_id = ?")
+      .get(expenseId, req.user.id);
 
-    if (result.changes === 0) {
+    if (!row) {
       return res.status(404).json({
         success: false,
         message: "Shared expense not found.",
       });
     }
 
-    const data = getSplitPayload(req.user.id);
+    db.prepare("DELETE FROM group_expenses WHERE id = ? AND user_id = ?").run(
+      expenseId,
+      req.user.id
+    );
+
+    const data = getSplitPayload(req.user.id, row.group_id);
     return res.json({ success: true, ...data });
   } catch (error) {
     console.error("Delete split expense error:", error);

@@ -47,12 +47,12 @@ function Settings() {
   const navigate = useNavigate();
   const {
     currency,
-    setCurrency,
     lifestyleMode,
     lifestyleConfig,
     curatedProfile,
     preferences: contextPreferences,
     updatePreferencesState,
+    reloadFinanceData,
     showToast,
   } = useFinance();
   const { logout, user, updateUser } = useAuth();
@@ -72,8 +72,10 @@ function Settings() {
   const [savedMessage, setSavedMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [savingSection, setSavingSection] = useState(null); // "profile" | "currency" | "notifications" | "reset" | null
   const [confirmAction, setConfirmAction] = useState(null);
+
+  const isBusy = savingSection !== null;
 
   useEffect(() => {
     let cancelled = false;
@@ -148,15 +150,12 @@ function Settings() {
       [key]: value,
     }));
 
-    if (key === "currency") {
-      setCurrency(value);
-    }
-
     setSavedMessage("");
     setErrorMessage("");
   };
 
-  const saveSettings = async () => {
+  const saveProfile = async (e) => {
+    if (e) e.preventDefault();
     setSavedMessage("");
     setErrorMessage("");
 
@@ -166,7 +165,6 @@ function Settings() {
     }
 
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
     if (!emailPattern.test(profile.email.trim())) {
       setErrorMessage("Please enter a valid email address.");
       return;
@@ -177,55 +175,122 @@ function Settings() {
       email: profile.email.trim().toLowerCase(),
     };
 
-    const updatedPreferences = {
-      ...preferences,
-      currency,
-      theme: "dark",
-      lifestyleMode,
-    };
-
-    setSaving(true);
-
+    setSavingSection("profile");
     try {
-      const [profileResponse, preferencesResponse] = await Promise.all([
-        API.put("/settings/profile", updatedProfile),
-        API.put("/settings/preferences", {
-          currency: updatedPreferences.currency,
-          theme: "dark",
-          lifestyleMode: updatedPreferences.lifestyleMode,
-          notifications: updatedPreferences.notifications,
-          budgetAlerts: updatedPreferences.budgetAlerts,
-          goalAlerts: updatedPreferences.goalAlerts,
-          weeklyReport: false,
-        }),
-      ]);
-
-      if (!profileResponse.data.success || !preferencesResponse.data.success) {
-        throw new Error("Settings could not be saved.");
+      const profileResponse = await API.put("/settings/profile", updatedProfile);
+      if (!profileResponse.data.success) {
+        throw new Error("Profile could not be saved.");
       }
 
       const savedProfile = profileResponse.data.profile || updatedProfile;
       setProfile(savedProfile);
-      setPreferences(updatedPreferences);
-
       updateUser(savedProfile, profileResponse.data.token);
-      updatePreferencesState(updatedPreferences);
 
-      setSavedMessage("Settings saved successfully.");
-      showToast("Settings saved.", "success");
+      setSavedMessage("Profile updated successfully.");
+      showToast("Profile saved.", "success");
     } catch (error) {
-      console.error("Settings save failed:", error);
+      console.error("Profile save failed:", error);
       setErrorMessage(
         error.response?.data?.message ||
-          "Could not save settings. Please try again."
+          "Could not save profile. Please try again."
       );
     } finally {
-      setSaving(false);
+      setSavingSection(null);
+    }
+  };
+
+  const saveCurrency = async () => {
+    setSavedMessage("");
+    setErrorMessage("");
+
+    const nextCurrency = preferences.currency || currency;
+    setSavingSection("currency");
+    try {
+      const res = await API.put("/settings/preferences", {
+        currency: nextCurrency,
+        theme: "dark",
+        lifestyleMode,
+        notifications: contextPreferences?.notifications ?? preferences.notifications,
+        budgetAlerts: contextPreferences?.budgetAlerts ?? preferences.budgetAlerts,
+        goalAlerts: contextPreferences?.goalAlerts ?? preferences.goalAlerts,
+        weeklyReport: false,
+      });
+
+      if (!res.data?.success) {
+        throw new Error("Currency could not be updated.");
+      }
+
+      updatePreferencesState({
+        ...contextPreferences,
+        currency: nextCurrency,
+        theme: "dark",
+        lifestyleMode,
+      });
+
+      if (res.data?.currencyConverted) {
+        await reloadFinanceData();
+        setSavedMessage(`Display currency changed to ${nextCurrency} and all amounts converted.`);
+        showToast(`Converted amounts to ${nextCurrency}.`, "success");
+      } else {
+        setSavedMessage("Display currency saved.");
+        showToast("Display currency saved.", "success");
+      }
+    } catch (error) {
+      console.error("Currency save failed:", error);
+      setErrorMessage(
+        error.response?.data?.message ||
+          "Could not update display currency. Please try again."
+      );
+    } finally {
+      setSavingSection(null);
+    }
+  };
+
+  const saveNotifications = async () => {
+    setSavedMessage("");
+    setErrorMessage("");
+
+    setSavingSection("notifications");
+    try {
+      const res = await API.put("/settings/preferences", {
+        currency,
+        theme: "dark",
+        lifestyleMode,
+        notifications: preferences.notifications,
+        budgetAlerts: preferences.budgetAlerts,
+        goalAlerts: preferences.goalAlerts,
+        weeklyReport: false,
+      });
+
+      if (!res.data?.success) {
+        throw new Error("Notification preferences could not be saved.");
+      }
+
+      updatePreferencesState({
+        ...contextPreferences,
+        currency,
+        theme: "dark",
+        lifestyleMode,
+        notifications: preferences.notifications,
+        budgetAlerts: preferences.budgetAlerts,
+        goalAlerts: preferences.goalAlerts,
+      });
+
+      setSavedMessage("Notification preferences saved.");
+      showToast("Notification preferences saved.", "success");
+    } catch (error) {
+      console.error("Notifications save failed:", error);
+      setErrorMessage(
+        error.response?.data?.message ||
+          "Could not save notification preferences. Please try again."
+      );
+    } finally {
+      setSavingSection(null);
     }
   };
 
   const executeResetSettings = async () => {
-    setSaving(true);
+    setSavingSection("reset");
     setSavedMessage("");
     setErrorMessage("");
 
@@ -249,6 +314,9 @@ function Settings() {
         ...defaultPreferences,
         curatedProfile,
       });
+      if (preferencesResponse.data.currencyConverted) {
+        await reloadFinanceData();
+      }
 
       setSavedMessage("Default preferences restored.");
       showToast("Preferences restored to defaults.", "success");
@@ -259,7 +327,7 @@ function Settings() {
           "Could not reset settings. Please try again."
       );
     } finally {
-      setSaving(false);
+      setSavingSection(null);
       setConfirmAction(null);
     }
   };
@@ -373,7 +441,7 @@ function Settings() {
 
       <section className="tek-settings-layout">
         <div className="tek-settings-main">
-          <div className="tek-settings-panel">
+          <form className="tek-settings-panel" onSubmit={saveProfile}>
             <div className="tek-settings-panel-heading">
               <span className="tek-settings-panel-icon">
                 <User size={19} />
@@ -391,6 +459,7 @@ function Settings() {
               value={profile.name}
               onChange={(e) => updateProfile("name", e.target.value)}
               placeholder="Enter your name"
+              disabled={savingSection === "profile" || loading}
             />
 
             <label>EMAIL ADDRESS</label>
@@ -399,8 +468,20 @@ function Settings() {
               value={profile.email}
               onChange={(e) => updateProfile("email", e.target.value)}
               placeholder="Enter your email"
+              disabled={savingSection === "profile" || loading}
             />
-          </div>
+
+            <div className="tek-panel-save-row">
+              <button
+                type="submit"
+                className="tek-panel-save-btn"
+                disabled={isBusy || loading}
+              >
+                <Save size={15} />
+                {savingSection === "profile" ? "Saving..." : "Save profile"}
+              </button>
+            </div>
+          </form>
 
           <div className="tek-settings-panel">
             <div className="tek-settings-panel-heading">
@@ -416,8 +497,9 @@ function Settings() {
 
             <label>DISPLAY CURRENCY</label>
             <select
-              value={currency}
+              value={preferences.currency || currency}
               onChange={(e) => updatePreference("currency", e.target.value)}
+              disabled={savingSection === "currency" || loading}
             >
               <option value="USD">US Dollar ($ USD)</option>
               <option value="INR">Indian Rupee (₹ INR)</option>
@@ -425,12 +507,16 @@ function Settings() {
               <option value="GBP">British Pound (£ GBP)</option>
             </select>
 
-            <div className="tek-settings-info">
-              <Globe size={17} />
-              <span>
-                Your selected currency updates financial displays across
-                LifeLedger. Existing amounts are not automatically converted.
-              </span>
+            <div className="tek-panel-save-row">
+              <button
+                type="button"
+                className="tek-panel-save-btn"
+                onClick={saveCurrency}
+                disabled={isBusy || loading}
+              >
+                <Save size={15} />
+                {savingSection === "currency" ? "Converting..." : "Save currency"}
+              </button>
             </div>
           </div>
         </div>
@@ -483,6 +569,18 @@ function Settings() {
                 onChange={(value) => updatePreference("goalAlerts", value)}
               />
             </div>
+
+            <div className="tek-panel-save-row">
+              <button
+                type="button"
+                className="tek-panel-save-btn"
+                onClick={saveNotifications}
+                disabled={isBusy || loading}
+              >
+                <Save size={15} />
+                {savingSection === "notifications" ? "Saving..." : "Save notifications"}
+              </button>
+            </div>
           </div>
 
           <div className="tek-settings-panel">
@@ -501,7 +599,7 @@ function Settings() {
               type="button"
               className="tek-settings-reset"
               onClick={() => setConfirmAction("reset")}
-              disabled={saving}
+              disabled={isBusy}
               style={{ marginBottom: 12 }}
             >
               <RotateCcw size={16} />
@@ -520,24 +618,12 @@ function Settings() {
         </div>
       </section>
 
-      <div className="tek-settings-save-row">
-        <button
-          type="button"
-          className="tek-settings-save"
-          onClick={saveSettings}
-          disabled={saving || loading}
-        >
-          <Save size={17} />
-          {saving ? "Saving..." : "Save changes"}
-        </button>
-      </div>
-
       <ConfirmModal
         open={confirmAction === "reset"}
         title="Restore Default Preferences"
         message="Reset currency and notification preferences to defaults? Your account profile and financial records will not be changed."
         confirmLabel="Restore Defaults"
-        loading={saving}
+        loading={savingSection === "reset"}
         onConfirm={executeResetSettings}
         onCancel={() => setConfirmAction(null)}
       />

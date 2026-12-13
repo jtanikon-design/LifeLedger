@@ -273,7 +273,20 @@ db.exec(`
   );
 `);
 
-// GROUP SPLIT MEMBERS TABLE (for Family & Bachelorette shared splits)
+// GROUP SPLIT GROUPS TABLE (multiple independent split groups per user)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS split_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_split_groups_user_id
+  ON split_groups(user_id);
+`);
+
+// GROUP SPLIT MEMBERS TABLE
 db.exec(`
   CREATE TABLE IF NOT EXISTS group_members (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -305,6 +318,67 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_group_expenses_user_id
   ON group_expenses(user_id);
 `);
+
+// FEATURE MIGRATIONS: recurring transactions + multi-group & exact splits
+const migrateEnhancedFeatures = db.transaction(() => {
+  const txCols = db.prepare("PRAGMA table_info(transactions)").all();
+  if (!txCols.some((c) => c.name === "is_recurring")) {
+    db.exec("ALTER TABLE transactions ADD COLUMN is_recurring INTEGER DEFAULT 0");
+  }
+  if (!txCols.some((c) => c.name === "recurrence_interval")) {
+    db.exec("ALTER TABLE transactions ADD COLUMN recurrence_interval TEXT DEFAULT 'none'");
+  }
+  if (!txCols.some((c) => c.name === "recurring_source_id")) {
+    db.exec("ALTER TABLE transactions ADD COLUMN recurring_source_id INTEGER");
+  }
+
+  const memberCols = db.prepare("PRAGMA table_info(group_members)").all();
+  if (!memberCols.some((c) => c.name === "group_id")) {
+    db.exec("ALTER TABLE group_members ADD COLUMN group_id INTEGER REFERENCES split_groups(id) ON DELETE CASCADE");
+  }
+
+  const expCols = db.prepare("PRAGMA table_info(group_expenses)").all();
+  if (!expCols.some((c) => c.name === "group_id")) {
+    db.exec("ALTER TABLE group_expenses ADD COLUMN group_id INTEGER REFERENCES split_groups(id) ON DELETE CASCADE");
+  }
+  if (!expCols.some((c) => c.name === "split_shares")) {
+    db.exec("ALTER TABLE group_expenses ADD COLUMN split_shares TEXT");
+  }
+
+  // Backfill any existing group members/expenses without a group_id into a default "General" group per user
+  const orphanUsers = db
+    .prepare(
+      `SELECT DISTINCT user_id FROM group_members WHERE group_id IS NULL
+       UNION
+       SELECT DISTINCT user_id FROM group_expenses WHERE group_id IS NULL`
+    )
+    .all();
+
+  for (const row of orphanUsers) {
+    let defaultGroup = db
+      .prepare(
+        `SELECT id FROM split_groups WHERE user_id = ? ORDER BY id ASC LIMIT 1`
+      )
+      .get(row.user_id);
+
+    if (!defaultGroup) {
+      const created = db
+        .prepare(`INSERT INTO split_groups (user_id, name) VALUES (?, 'General')`)
+        .run(row.user_id);
+      defaultGroup = { id: created.lastInsertRowid };
+    }
+
+    db.prepare(
+      `UPDATE group_members SET group_id = ? WHERE user_id = ? AND group_id IS NULL`
+    ).run(defaultGroup.id, row.user_id);
+
+    db.prepare(
+      `UPDATE group_expenses SET group_id = ? WHERE user_id = ? AND group_id IS NULL`
+    ).run(defaultGroup.id, row.user_id);
+  }
+});
+
+migrateEnhancedFeatures();
 
 db.getOrCreateConfig = function getOrCreateConfig(key, generatorFn) {
   const existing = db.prepare("SELECT value FROM app_config WHERE key = ?").get(key);

@@ -7,9 +7,99 @@ const authenticateToken = require("../middleware/auth");
 
 router.use(authenticateToken);
 
+const ALLOWED_RECURRENCE = new Set(["none", "weekly", "monthly"]);
+
+function normalizeRecurrenceInterval(raw) {
+  const val = String(raw || "none").trim().toLowerCase();
+  return ALLOWED_RECURRENCE.has(val) ? val : "none";
+}
+
+function addIntervalToIsoDate(isoDate, interval) {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (interval === "weekly") {
+    const dt = new Date(Date.UTC(y, m - 1, d + 7));
+    return dt.toISOString().slice(0, 10);
+  }
+  if (interval === "monthly") {
+    const targetMonthIndex = m; // m is 1-based, so +1 month is index m
+    const targetYear = y + Math.floor(targetMonthIndex / 12);
+    const normalizedMonth = targetMonthIndex % 12;
+    const lastDayOfTarget = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+    const clampedDay = Math.min(d, lastDayOfTarget);
+    const dt = new Date(Date.UTC(targetYear, normalizedMonth, clampedDay));
+    return dt.toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+// Automatically materialize due recurring entries up to today (max 12 catch-up entries per template)
+function materializeRecurringTransactions(userId) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const templates = db
+    .prepare(
+      `SELECT * FROM transactions
+       WHERE user_id = ?
+         AND is_recurring = 1
+         AND recurrence_interval IN ('weekly', 'monthly')
+         AND recurring_source_id IS NULL`
+    )
+    .all(userId);
+
+  if (templates.length === 0) return;
+
+  const latestChildStmt = db.prepare(
+    `SELECT MAX(date) AS latestDate FROM transactions
+     WHERE user_id = ? AND recurring_source_id = ?`
+  );
+  const existsStmt = db.prepare(
+    `SELECT id FROM transactions
+     WHERE user_id = ? AND (id = ? OR recurring_source_id = ?) AND date = ?
+     LIMIT 1`
+  );
+  const insertStmt = db.prepare(
+    `INSERT INTO transactions
+     (title, amount, type, category, date, user_id, is_recurring, recurrence_interval, recurring_source_id)
+     VALUES (?, ?, ?, ?, ?, ?, 0, 'none', ?)`
+  );
+
+  const runMaterialization = db.transaction(() => {
+    for (const tpl of templates) {
+      const latestRow = latestChildStmt.get(userId, tpl.id);
+      let cursor = latestRow?.latestDate && latestRow.latestDate > tpl.date
+        ? latestRow.latestDate
+        : tpl.date;
+
+      let safety = 0;
+      while (safety < 12) {
+        const nextDate = addIntervalToIsoDate(cursor, tpl.recurrence_interval);
+        if (!nextDate || nextDate > todayIso) break;
+
+        const alreadyExists = existsStmt.get(userId, tpl.id, tpl.id, nextDate);
+        if (!alreadyExists) {
+          insertStmt.run(
+            tpl.title,
+            tpl.amount,
+            tpl.type,
+            tpl.category || "Other",
+            nextDate,
+            userId,
+            tpl.id
+          );
+        }
+        cursor = nextDate;
+        safety++;
+      }
+    }
+  });
+
+  runMaterialization();
+}
+
 // GET: Retrieve only the logged-in user's transactions
 router.get("/", (req, res) => {
   try {
+    materializeRecurringTransactions(req.user.id);
+
     const transactions = db.prepare(`
       SELECT * FROM transactions
       WHERE user_id = ?
@@ -33,7 +123,15 @@ router.get("/", (req, res) => {
 // POST: Add a transaction for the logged-in user
 router.post("/", (req, res) => {
   try {
-    const { title, amount, type, category, date } = req.body || {};
+    const {
+      title,
+      amount,
+      type,
+      category,
+      date,
+      isRecurring = false,
+      recurrenceInterval = "none",
+    } = req.body || {};
 
     if (
       typeof title !== "string" ||
@@ -56,18 +154,24 @@ router.post("/", (req, res) => {
       });
     }
 
+    const cleanInterval = normalizeRecurrenceInterval(recurrenceInterval);
+    const recurringFlag = Boolean(isRecurring) || cleanInterval !== "none" ? 1 : 0;
+    const finalInterval = recurringFlag ? (cleanInterval === "none" ? "monthly" : cleanInterval) : "none";
+
     const result = db.prepare(`
       INSERT INTO transactions (
-        title, amount, type, category, date, user_id
+        title, amount, type, category, date, user_id, is_recurring, recurrence_interval
       )
-      VALUES (?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       title.trim(),
       amount,
       type,
       category?.trim() || "Other",
       date,
-      req.user.id
+      req.user.id,
+      recurringFlag,
+      finalInterval
     );
 
     const transaction = db.prepare(`
@@ -208,7 +312,15 @@ router.put("/:id", (req, res) => {
       });
     }
 
-    const { title, amount, type, category, date } = req.body || {};
+    const {
+      title,
+      amount,
+      type,
+      category,
+      date,
+      isRecurring = false,
+      recurrenceInterval = "none",
+    } = req.body || {};
 
     if (
       typeof title !== "string" ||
@@ -231,9 +343,13 @@ router.put("/:id", (req, res) => {
       });
     }
 
+    const cleanInterval = normalizeRecurrenceInterval(recurrenceInterval);
+    const recurringFlag = Boolean(isRecurring) || cleanInterval !== "none" ? 1 : 0;
+    const finalInterval = recurringFlag ? (cleanInterval === "none" ? "monthly" : cleanInterval) : "none";
+
     const result = db.prepare(`
       UPDATE transactions
-      SET title = ?, amount = ?, type = ?, category = ?, date = ?
+      SET title = ?, amount = ?, type = ?, category = ?, date = ?, is_recurring = ?, recurrence_interval = ?
       WHERE id = ? AND user_id = ?
     `).run(
       title.trim(),
@@ -241,6 +357,8 @@ router.put("/:id", (req, res) => {
       type,
       category?.trim() || "Other",
       date,
+      recurringFlag,
+      finalInterval,
       transactionId,
       req.user.id
     );

@@ -30,6 +30,89 @@ const allowedLifestyleModes = [
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const CURRENCY_RATES_FROM_USD = {
+  USD: 1,
+  INR: 84.5,
+  EUR: 0.92,
+  GBP: 0.79,
+};
+
+function convertUserMonetaryData(userId, fromCurrency, toCurrency) {
+  if (!fromCurrency || !toCurrency || fromCurrency === toCurrency) {
+    return false;
+  }
+  const fromRate = CURRENCY_RATES_FROM_USD[fromCurrency];
+  const toRate = CURRENCY_RATES_FROM_USD[toCurrency];
+  if (!fromRate || !toRate) return false;
+
+  const factor = toRate / fromRate;
+
+  const runConversion = db.transaction(() => {
+    db.prepare(
+      `UPDATE transactions
+       SET amount = ROUND(amount * ?, 2)
+       WHERE user_id = ?`
+    ).run(factor, userId);
+
+    db.prepare(
+      `UPDATE budgets
+       SET limit_amount = ROUND(limit_amount * ?, 2),
+           spent = ROUND(spent * ?, 2)
+       WHERE user_id = ?`
+    ).run(factor, factor, userId);
+
+    db.prepare(
+      `UPDATE goals
+       SET target = ROUND(target * ?, 2),
+           saved = ROUND(saved * ?, 2)
+       WHERE user_id = ?`
+    ).run(factor, factor, userId);
+
+    db.prepare(
+      `UPDATE group_expenses
+       SET amount = ROUND(amount * ?, 2)
+       WHERE user_id = ?`
+    ).run(factor, userId);
+
+    const expensesWithShares = db
+      .prepare(
+        `SELECT id, split_shares FROM group_expenses
+         WHERE user_id = ? AND split_shares IS NOT NULL AND split_shares != ''`
+      )
+      .all(userId);
+    const updateShareStmt = db.prepare(
+      `UPDATE group_expenses SET split_shares = ? WHERE id = ? AND user_id = ?`
+    );
+    for (const row of expensesWithShares) {
+      try {
+        const parsed = JSON.parse(row.split_shares);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const scaled = {};
+          for (const [memberId, val] of Object.entries(parsed)) {
+            const num = Number(val);
+            if (Number.isFinite(num) && num >= 0) {
+              scaled[memberId] = Math.round(num * factor * 100) / 100;
+            }
+          }
+          updateShareStmt.run(JSON.stringify(scaled), row.id, userId);
+        }
+      } catch {
+        // ignore malformed split_shares
+      }
+    }
+
+    db.prepare(
+      `UPDATE financial_health_history
+       SET monthly_income = ROUND(monthly_income * ?, 2),
+           monthly_expenses = ROUND(monthly_expenses * ?, 2)
+       WHERE user_id = ?`
+    ).run(factor, factor, userId);
+  });
+
+  runConversion();
+  return true;
+}
+
 function formatPreferences(preferences) {
   const mode = allowedLifestyleModes.includes(preferences.lifestyle_mode)
     ? preferences.lifestyle_mode
@@ -264,6 +347,17 @@ router.put("/preferences", (req, res) => {
       });
     }
 
+    const existingPref = db
+      .prepare("SELECT currency FROM preferences WHERE user_id = ?")
+      .get(req.user.id);
+    const previousCurrency = existingPref?.currency || null;
+
+    const currencyConverted = convertUserMonetaryData(
+      req.user.id,
+      previousCurrency,
+      currency
+    );
+
     db.prepare(`
       INSERT INTO preferences (
         currency,
@@ -303,6 +397,7 @@ router.put("/preferences", (req, res) => {
     return res.json({
       success: true,
       message: "Preferences updated successfully",
+      currencyConverted,
       preferences: formatPreferences(preferences),
     });
   } catch (error) {
@@ -375,6 +470,12 @@ router.post("/survey", (req, res) => {
       splitExpenseCount: splitStats?.splitExpenseCount || 0,
     });
 
+    const currencyConverted = convertUserMonetaryData(
+      req.user.id,
+      existing?.currency || null,
+      safeCurrency
+    );
+
     db.prepare(`
       INSERT INTO preferences (
         currency,
@@ -408,6 +509,7 @@ router.post("/survey", (req, res) => {
 
     return res.json({
       success: true,
+      currencyConverted,
       curatedProfile: curated,
       preferences: formatPreferences(updated),
     });

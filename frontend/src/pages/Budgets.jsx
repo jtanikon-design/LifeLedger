@@ -13,10 +13,16 @@ import {
   X,
   Pencil,
   Trash2,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 
 import { useFinance } from "../context/FinanceContext";
-import { getBudgetSpentForCurrentMonth } from "../utils/budgetCategories";
+import {
+  formatMonthLabel,
+  getBudgetSpentForCurrentMonth,
+  getCombinedBudgetSummary,
+} from "../utils/budgetCategories";
 import AppShell from "../components/AppShell";
 import ConfirmModal from "../components/ConfirmModal";
 
@@ -82,6 +88,19 @@ function Budgets() {
   const [submitting, setSubmitting] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [monthOffset, setMonthOffset] = useState(0);
+
+  const selectedMonthDate = useMemo(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  }, [monthOffset]);
+
+  const selectedMonthLabel = formatMonthLabel(
+    selectedMonthDate.getFullYear(),
+    selectedMonthDate.getMonth(),
+    currency
+  );
+  const isCurrentMonth = monthOffset === 0;
 
   const [newBudget, setNewBudget] = useState({
     name: "",
@@ -106,20 +125,21 @@ function Budgets() {
     () =>
       budgets.map((budget) => ({
         ...budget,
-        spent: getBudgetSpentForCurrentMonth(budget, transactions),
+        spent: getBudgetSpentForCurrentMonth(
+          budget,
+          transactions,
+          selectedMonthDate
+        ),
       })),
-    [budgets, transactions]
+    [budgets, transactions, selectedMonthDate]
   );
 
-  const totalBudget = budgetData.reduce(
-    (sum, item) => sum + Number(item.limit || 0),
-    0
+  const summary = useMemo(
+    () => getCombinedBudgetSummary(budgets, transactions, selectedMonthDate),
+    [budgets, transactions, selectedMonthDate]
   );
 
-  const totalSpent = budgetData.reduce((sum, item) => sum + item.spent, 0);
-
-  const remaining = totalBudget - totalSpent;
-  const usage = totalBudget ? (totalSpent / totalBudget) * 100 : 0;
+  const { totalBudget, totalSpent, remaining, usage, hasBothTypes } = summary;
 
   const overBudget = budgetData.filter(
     (item) => item.spent > item.limit
@@ -215,21 +235,53 @@ function Budgets() {
       subtitle="Monitor every spending bucket against its monthly limit."
       pageClassName="tek-transactions tek-budgets"
       headerAction={
-        <button
-          className="tek-add-button"
-          type="button"
-          onClick={() => setShowModal(true)}
-        >
-          <Plus size={17} /> Add Budget
-        </button>
+        <div className="bento-tool-row">
+          <div className="ll-month-switcher" role="group" aria-label="Select budget month">
+            <button
+              type="button"
+              className="ll-month-nav-btn"
+              onClick={() => setMonthOffset((m) => m - 1)}
+              aria-label="Previous month"
+              title="Previous month"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <span className="ll-month-label">{selectedMonthLabel}</span>
+            <button
+              type="button"
+              className="ll-month-nav-btn"
+              onClick={() => setMonthOffset((m) => Math.min(0, m + 1))}
+              disabled={isCurrentMonth}
+              aria-label="Next month"
+              title="Next month"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
+
+          <button
+            className="tek-add-button"
+            type="button"
+            onClick={() => setShowModal(true)}
+          >
+            <Plus size={17} /> Add Budget
+          </button>
+        </div>
       }
     >
       <section className="tek-budget-overview">
         <div className="tek-budget-overview-main">
           <div className="tek-budget-overview-top">
             <div>
-              <span className="tek-budget-label">TOTAL MONTHLY BUDGET</span>
+              <span className="tek-budget-label">
+                TOTAL MONTHLY BUDGET · {selectedMonthLabel.toUpperCase()}
+              </span>
               <h2 className="ll-tabular">{formatCurrency(totalBudget)}</h2>
+              {hasBothTypes && (
+                <p className="ll-budget-note">
+                  Using your Overall cap so category limits aren&apos;t double-counted.
+                </p>
+              )}
             </div>
             <div className="tek-budget-overview-icon">
               <Wallet size={23} />
@@ -257,10 +309,10 @@ function Budgets() {
 
         <div className="tek-budget-overview-side">
           <div className="tek-budget-mini-stat">
-            <span>SPENT THIS MONTH</span>
+            <span>{isCurrentMonth ? "SPENT THIS MONTH" : `SPENT IN ${selectedMonthLabel.toUpperCase()}`}</span>
             <strong className="ll-tabular">{formatCurrency(totalSpent)}</strong>
             <small>
-              <ArrowUpRight size={13} /> TOTAL SPENDING
+              <ArrowUpRight size={13} /> UNIQUE EXPENSES
             </small>
           </div>
           <div className="tek-budget-mini-stat">

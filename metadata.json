@@ -1,7 +1,9 @@
 {
   "name": "LifeLedger",
   "description": "Personal finance management platform for tracking transactions, budgets, savings goals, and financial health analytics.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": [
+    "microphone"
+  ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
