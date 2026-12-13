@@ -1,5 +1,21 @@
 const { DatabaseSync } = require("node:sqlite");
 const path = require("path");
+const mongoose = require("mongoose");
+
+// MongoDB connection using provided Atlas URI
+const mongoUri =
+  process.env.MONGODB_URI ||
+  "mongodb+srv://jtanikon_db_user:9Rn25TWDi3cE884k@cluster0.odeenf5.mongodb.net/lifeledger?retryWrites=true&w=majority";
+
+mongoose
+  .connect(mongoUri, { serverSelectionTimeoutMS: 5000 })
+  .then(() => console.log("LifeLedger connected to MongoDB Atlas successfully"))
+  .catch((err) => {
+    console.warn(
+      "MongoDB Atlas connection warning (IP whitelist or network issue). Using local SQLite database:",
+      err.message
+    );
+  });
 
 const dbPath = path.join(__dirname, "lifeledger.db");
 
