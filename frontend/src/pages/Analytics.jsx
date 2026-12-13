@@ -1,14 +1,6 @@
 
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
 import {
-  LayoutDashboard,
-  Receipt,
-  Wallet,
-  Target,
-  BarChart3,
-  Settings,
-  Bell,
   Activity,
   Zap,
   TrendingUp,
@@ -16,6 +8,8 @@ import {
   ShieldCheck,
   CalendarDays,
   PieChart as PieIcon,
+  Repeat,
+  AlertTriangle,
 } from "lucide-react";
 
 import {
@@ -34,55 +28,82 @@ import {
 } from "recharts";
 
 import { useFinance } from "../context/FinanceContext";
+import API from "../services/api";
+import AppShell from "../components/AppShell";
+import {
+  getBudgetSpentForCurrentMonth,
+  isBudgetOverall,
+  parseTransactionDate,
+} from "../utils/budgetCategories";
 
 const categoryColors = [
-  "#56e6df",
-  "#8b83ff",
-  "#65a9ff",
-  "#65db9b",
-  "#ffb86c",
-  "#e783c5",
-  "#ff8585",
+  "#ff5226",
+  "#facc15",
+  "#10d990",
+  "#9b6dff",
+  "#38bdf8",
+  "#ec4899",
+  "#fb923c",
 ];
 
-function parseTransactionDate(value) {
-  if (!value) return null;
-
-  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-
-  const date = match
-    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    : new Date(value);
-
-  return Number.isNaN(date.getTime()) ? null : date;
-}
+const currencyLocales = {
+  INR: "en-IN",
+  USD: "en-US",
+  EUR: "de-DE",
+  GBP: "en-GB",
+};
 
 function Analytics() {
-  const navigate = useNavigate();
   const [period, setPeriod] = useState("6M");
 
   const {
-    transactions = [],
-    budgets = [],
+    transactions,
+    budgets,
     formatCurrency,
     currency,
   } = useFinance();
 
-  const safeTransactions = Array.isArray(transactions)
-    ? transactions
-    : [];
+  const safeTransactions = useMemo(
+    () => (Array.isArray(transactions) ? transactions : []),
+    [transactions]
+  );
 
-  const safeBudgets = Array.isArray(budgets) ? budgets : [];
+  const safeBudgets = useMemo(
+    () => (Array.isArray(budgets) ? budgets : []),
+    [budgets]
+  );
+
+  const [intelligence, setIntelligence] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    API.get("/insights/intelligence")
+      .then((res) => {
+        if (active && res.data?.success) {
+          setIntelligence(res.data);
+        }
+      })
+      .catch(() => {
+        // Non-blocking intelligence fetch
+      });
+    return () => {
+      active = false;
+    };
+  }, [safeTransactions.length]);
 
   const formatCompact = (amount) => {
     const absoluteAmount = Math.abs(Number(amount) || 0);
+    const activeCurrency = currency || "INR";
 
-    const formatted = new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: currency || "INR",
-      notation: "compact",
-      maximumFractionDigits: 0,
-    }).format(absoluteAmount);
+    const formatted = new Intl.NumberFormat(
+      currencyLocales[activeCurrency] || "en-IN",
+      {
+        style: "currency",
+        currency: activeCurrency,
+        notation: "compact",
+        maximumFractionDigits: 0,
+      }
+    ).format(absoluteAmount);
 
     return `${Number(amount) < 0 ? "-" : ""}${formatted}`;
   };
@@ -142,8 +163,6 @@ function Analytics() {
     const monthsToShow =
       period === "1M" ? 1 : period === "3M" ? 3 : 6;
 
-    const selectedData = monthlyData.slice(-monthsToShow);
-
     const selectedStart = new Date(
       now.getFullYear(),
       now.getMonth() - monthsToShow + 1,
@@ -163,6 +182,40 @@ function Analytics() {
         )
       );
     });
+
+    // For 1M, break current month into 4 weekly buckets so the area chart renders a trend curve
+    let selectedData = monthlyData.slice(-monthsToShow);
+    if (period === "1M") {
+      const daysInCurrentMonth = new Date(
+        now.getFullYear(),
+        now.getMonth() + 1,
+        0
+      ).getDate();
+      const weekRanges = [
+        { label: "WK 1", start: 1, end: 7 },
+        { label: "WK 2", start: 8, end: 14 },
+        { label: "WK 3", start: 15, end: 21 },
+        { label: "WK 4", start: 22, end: daysInCurrentMonth },
+      ];
+      selectedData = weekRanges.map(({ label, start, end }) => {
+        const weekTxns = selectedTransactions.filter((transaction) => {
+          const date = parseTransactionDate(transaction.date);
+          if (!date) return false;
+          const day = date.getDate();
+          return day >= start && day <= end;
+        });
+
+        const income = weekTxns
+          .filter((t) => String(t.type || "").toLowerCase() === "income")
+          .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+        const expenses = weekTxns
+          .filter((t) => String(t.type || "").toLowerCase() === "expense")
+          .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+
+        return { month: label, income, expenses };
+      });
+    }
 
     const selectedIncome = selectedData.reduce(
       (sum, item) => sum + item.income,
@@ -394,8 +447,9 @@ function Analytics() {
       (month) => month.transactionCount > 0
     ).length;
 
-    const nextMonthIncome = totalPreviousIncome / 3;
-    const nextMonthExpenses = totalPreviousExpenses / 3;
+    const forecastDivisor = recordedMonths > 0 ? recordedMonths : 3;
+    const nextMonthIncome = totalPreviousIncome / forecastDivisor;
+    const nextMonthExpenses = totalPreviousExpenses / forecastDivisor;
 
     const confidenceScore = Math.min(
       90,
@@ -560,17 +614,14 @@ function Analytics() {
         const category = String(
           budget.category || budget.name || ""
         ).trim();
+        const name = String(budget.name || category || "Budget").trim();
 
-        const normalizedCategory = category.toLowerCase();
         const limit = Number(budget.limit) || 0;
 
         if (!category || limit <= 0) return null;
 
-        const isOverall = normalizedCategory === "overall";
-
-        const spent = isOverall
-          ? totalSpent
-          : categorySpending[normalizedCategory] || 0;
+        const isOverall = isBudgetOverall(category);
+        const spent = getBudgetSpentForCurrentMonth(budget, safeTransactions, now);
 
         const projected =
           daysElapsed > 0
@@ -592,6 +643,7 @@ function Analytics() {
 
         return {
           id: budget.id || category,
+          name,
           category,
           limit,
           spent,
@@ -908,185 +960,297 @@ function Analytics() {
   }, [forecastData, predictiveSpending, formatCurrency]);
 
   return (
-    <div className="tek-dashboard tek-transactions tek-analytics">
-      <aside className="tek-sidebar">
-        <div className="tek-brand">
-          <div className="tek-brand-icon">
-            <Zap size={24} />
-          </div>
-          <div>
-            <h2>LIFELEDGER</h2>
-            <span>TEK FINANCIAL SYSTEM</span>
-          </div>
-        </div>
-
-        <div className="tek-sidebar-label">COMMAND MENU</div>
-
-        <nav className="tek-nav">
-          <button className="tek-nav-item" onClick={() => navigate("/")}>
-            <LayoutDashboard size={18} />
-            <span>Dashboard</span>
-          </button>
-
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/transactions")}
-          >
-            <Receipt size={18} />
-            <span>Transactions</span>
-          </button>
-
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/budgets")}
-          >
-            <Wallet size={18} />
-            <span>Budgets</span>
-          </button>
-
-          <button className="tek-nav-item active">
-            <BarChart3 size={18} />
-            <span>Analytics</span>
-          </button>
-
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/goals")}
-          >
-            <Target size={18} />
-            <span>Goals</span>
-          </button>
-        </nav>
-
-        <div className="tek-sidebar-bottom">
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/settings")}
-          >
-            <Settings size={18} />
-            <span>Settings</span>
-          </button>
-
-          <div className="tek-system-status">
-            <span className="tek-status-dot" />
-            SYSTEM ONLINE
-          </div>
-
-          <span className="tek-sidebar-version">
-            FINANCIAL DATABASE v1.0
-          </span>
-        </div>
-      </aside>
-
-      <main className="tek-main">
-        <header className="tek-header">
-          <div>
-            <div className="tek-header-eyebrow">
-              <Activity size={13} /> FINANCIAL INTELLIGENCE SYSTEM
-            </div>
-            <h1>Analytics Center</h1>
-          </div>
-
-          <div className="tek-header-right">
-            <span className="tek-live-indicator">LIVE DATABASE</span>
-
+    <AppShell
+      activePage="Analytics"
+      title="Analytics & Forecasts"
+      subtitle="See where your money goes, track monthly trends, and spot budget risks early."
+      pageClassName="tek-transactions tek-analytics"
+      headerAction={
+        <div className="tek-period-selector" role="group" aria-label="Analytics period">
+          {["1M", "3M", "6M"].map((item) => (
             <button
-              className="tek-icon-button"
-              aria-label="Notifications"
+              key={item}
+              className={period === item ? "active" : ""}
+              onClick={() => setPeriod(item)}
               type="button"
             >
-              <Bell size={19} />
+              {item}
             </button>
-
-            <div className="tek-user-avatar">S</div>
+          ))}
+        </div>
+      }
+    >
+      {/* 1. PERIOD SUMMARY METRICS */}
+      <section className="tek-stats-grid">
+        <div className="tek-stat-card">
+          <div className="tek-stat-top">
+            <span className="tek-stat-icon income">
+              <TrendingUp size={19} />
+            </span>
+            <span className="tek-stat-change">INFLOW</span>
           </div>
-        </header>
+          <div className="tek-stat-label">TOTAL INCOME ({period})</div>
+          <h3 className="ll-tabular">{formatCurrency(selectedIncome)}</h3>
+          <div className="tek-stat-foot">Selected period</div>
+        </div>
 
-        <section className="tek-transaction-intro">
-          <div>
-            <div className="tek-intro-tag">
-              <ShieldCheck size={14} /> FINANCIAL INTELLIGENCE
+        <div className="tek-stat-card">
+          <div className="tek-stat-top">
+            <span className="tek-stat-icon expense">
+              <TrendingDown size={19} />
+            </span>
+            <span className="tek-stat-change">OUTFLOW</span>
+          </div>
+          <div className="tek-stat-label">TOTAL EXPENSES ({period})</div>
+          <h3 className="ll-tabular">{formatCurrency(selectedExpenses)}</h3>
+          <div className="tek-stat-foot">Selected period</div>
+        </div>
+
+        <div className="tek-stat-card">
+          <div className="tek-stat-top">
+            <span className="tek-stat-icon">
+              <ShieldCheck size={19} />
+            </span>
+            <span className="tek-stat-change">NET</span>
+          </div>
+          <div className="tek-stat-label">NET SAVINGS</div>
+          <h3 className="ll-tabular">{formatCurrency(selectedSavings)}</h3>
+          <div className="tek-stat-foot">Income minus expenses</div>
+        </div>
+
+        <div className="tek-stat-card">
+          <div className="tek-stat-top">
+            <span className="tek-stat-icon">
+              <Activity size={19} />
+            </span>
+            <span className="tek-stat-change">RATE</span>
+          </div>
+          <div className="tek-stat-label">SAVINGS RATE</div>
+          <h3 className="ll-tabular">{savingsRate.toFixed(1)}%</h3>
+          <div className="tek-stat-foot">Share of income saved</div>
+        </div>
+      </section>
+
+      {/* 2. MAIN CHARTS: INCOME VS EXPENSES + SPENDING BREAKDOWN */}
+      <section className="tek-analytics-chart-grid">
+        <div className="tek-panel tek-analytics-main-chart">
+          <div className="tek-section-heading">
+            <div>
+              <span className="tek-section-eyebrow">CASH FLOW</span>
+              <h2>Income vs expenses</h2>
+              <p>Comparison across the selected {period} window</p>
             </div>
 
-            <h2>
-              Financial <span>Telemetry.</span>
-            </h2>
+            <span className="tek-chart-badge">{currency || "INR"}</span>
+          </div>
 
+          <div className="tek-chart-container">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={selectedData}>
+                <defs>
+                  <linearGradient id="analyticsIncomeGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#10d990" stopOpacity={0.32} />
+                    <stop offset="95%" stopColor="#10d990" stopOpacity={0} />
+                  </linearGradient>
+
+                  <linearGradient id="analyticsExpenseGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#ff5226" stopOpacity={0.28} />
+                    <stop offset="95%" stopColor="#ff5226" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+
+                <CartesianGrid
+                  stroke="rgba(255,255,255,0.07)"
+                  strokeDasharray="3 5"
+                  vertical={false}
+                />
+
+                <XAxis
+                  dataKey="month"
+                  stroke="#71717a"
+                  tickLine={false}
+                  axisLine={false}
+                />
+
+                <YAxis
+                  stroke="#71717a"
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={formatCompact}
+                  width={65}
+                />
+
+                <Tooltip
+                  contentStyle={{
+                    background: "#18181c",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                    borderRadius: "12px",
+                    color: "#f4f4f5",
+                  }}
+                  formatter={(value) => formatCurrency(value)}
+                />
+
+                <Area
+                  type="monotone"
+                  dataKey="income"
+                  name="Income"
+                  stroke="#10d990"
+                  strokeWidth={2.8}
+                  fill="url(#analyticsIncomeGradient)"
+                />
+
+                <Area
+                  type="monotone"
+                  dataKey="expenses"
+                  name="Expenses"
+                  stroke="#ff5226"
+                  strokeWidth={2.8}
+                  fill="url(#analyticsExpenseGradient)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="tek-chart-legend">
+            <span>
+              <i className="income-dot" /> Income
+            </span>
+            <span>
+              <i className="expense-dot" /> Expenses
+            </span>
+          </div>
+        </div>
+
+        <div className="tek-panel tek-analytics-category">
+          <div className="tek-section-heading">
+            <div>
+              <span className="tek-section-eyebrow">CATEGORIES</span>
+              <h2>Spending breakdown</h2>
+              <p>Share of expenses by category</p>
+            </div>
+          </div>
+
+          <div className="tek-donut-container">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={categoryData}
+                  dataKey="value"
+                  nameKey="name"
+                  innerRadius={65}
+                  outerRadius={95}
+                  paddingAngle={4}
+                  stroke="none"
+                >
+                  {categoryData.map((item) => (
+                    <Cell key={item.name} fill={item.color} />
+                  ))}
+                </Pie>
+
+                <Tooltip
+                  contentStyle={{
+                    background: "#18181c",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                    borderRadius: "12px",
+                    color: "#f4f4f5",
+                  }}
+                  formatter={(value) => formatCurrency(value)}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+
+            <div className="tek-donut-center">
+              <span>Total spend</span>
+              <strong className="ll-tabular">{formatCompact(selectedExpenses)}</strong>
+            </div>
+          </div>
+
+          <div className="tek-category-legend">
+            {categoryData.map((item) => (
+              <div className="tek-category-legend-row" key={item.name}>
+                <span>
+                  <i style={{ background: item.color }} />
+                  {item.name}
+                </span>
+                <strong className="ll-tabular">{formatCurrency(item.value)}</strong>
+              </div>
+            ))}
+
+            {categoryData.length === 0 && (
+              <p className="bento-muted-note">No expense categories recorded in this period.</p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 3. SPENDING PACE & ACTION PLAN */}
+      <section className="tek-analytics-insights">
+        <div className="section-heading">
+          <div>
+            <span className="section-eyebrow">MONTH-END PACE</span>
+            <h2>Spending forecast &amp; action plan</h2>
             <p>
-              Decode your financial patterns. Monitor performance.
-              Make smarter resource decisions.
+              Estimated end-of-month spending based on your current daily pace.
             </p>
           </div>
 
-          <div className="tek-intro-icon">
-            <BarChart3 size={42} />
-          </div>
-        </section>
+          <span className="status-badge">
+            <Activity size={14} /> {predictiveSpending.recoveryStatus}
+          </span>
+        </div>
 
-        <section
-          className="tek-analytics-insights"
-          style={{ marginBottom: "28px" }}
-        >
-          <div className="section-heading">
-            <div>
-              <span className="section-eyebrow">
-                TEK SYSTEM // PREDICTIVE ENGINE 005
-              </span>
-              <h2>Predictive Spending Intelligence</h2>
-              <p>
-                Forecast your spending trajectory and identify potential budget risks.
-              </p>
-            </div>
-
-            <span className="status-badge">
-              <Activity size={14} /> LIVE ANALYSIS
-            </span>
+        <div className="analytics-stats-grid">
+          <div className="analytics-stat-card">
+            <span>PROJECTED MONTH-END SPEND</span>
+            <h3 className="ll-tabular">{formatCurrency(predictiveSpending.projectedTotal)}</h3>
+            <p>
+              Expected remaining: {formatCurrency(predictiveSpending.remainingEstimate)} ({predictiveSpending.recoveryDaysRemaining}d left)
+            </p>
           </div>
 
-          <div className="analytics-stats-grid">
-            <div className="analytics-stat-card">
-              <span>PROJECTED MONTHLY SPENDING</span>
-              <h3>{formatCurrency(predictiveSpending.projectedTotal)}</h3>
-              <p>Estimated month-end expenses</p>
-            </div>
-
-            <div className="analytics-stat-card">
-              <span>EXPECTED REMAINING SPEND</span>
-              <h3>{formatCurrency(predictiveSpending.remainingEstimate)}</h3>
-              <p>Estimated spending for the rest of this month</p>
-            </div>
-
-            <div className="analytics-stat-card">
-              <span>BUDGET RISK ALERTS</span>
-              <h3>
-                {predictiveSpending.budgetPredictions.filter(
-                  (budget) =>
-                    budget.status === "LIMIT EXCEEDED" ||
-                    budget.status === "BREACH PREDICTED" ||
-                    budget.status === "APPROACHING LIMIT"
-                ).length}
-              </h3>
-              <p>Budgets requiring attention</p>
-            </div>
+          <div className="analytics-stat-card">
+            <span>DAILY ADJUSTMENT TARGET</span>
+            <h3
+              className="ll-tabular"
+              style={{
+                color:
+                  predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                    ? "#10d990"
+                    : "var(--bento-accent, #ff5226)",
+              }}
+            >
+              {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                ? "On track"
+                : `-${formatCurrency(predictiveSpending.recoveryDailyTarget)}/day`}
+            </h3>
+            <p>
+              {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
+                ? "Projected spending is within all tracked budgets"
+                : `Trim ${formatCurrency(predictiveSpending.potentialSavings)} total to stay on limit`}
+            </p>
           </div>
 
-          <div className="tek-panel" style={{ marginTop: "22px" }}>
+          <div className="analytics-stat-card">
+            <span>BUDGETS NEEDING ATTENTION</span>
+            <h3 className="ll-tabular">{predictiveSpending.warnings.length}</h3>
+            <p>Approaching or projected over limit</p>
+          </div>
+        </div>
+
+        <div className="bento-two-col" style={{ marginTop: "20px" }}>
+          <div className="tek-panel">
             <div className="panel-header">
               <div>
-                <span className="section-eyebrow">RESOURCE MONITOR</span>
-                <h3>Budget Predictions</h3>
+                <span className="section-eyebrow">BUDGET WATCH</span>
+                <h3>Projected budget status</h3>
               </div>
-              <ShieldCheck size={20} />
+              <ShieldCheck size={19} />
             </div>
 
             {predictiveSpending.budgetPredictions.length > 0 ? (
               <div className="budget-monitor-list">
                 {predictiveSpending.budgetPredictions.map((budget) => (
-                  <div
-                    key={budget.id}
-                    className="budget-monitor-item"
-                    style={{ padding: "16px 0" }}
-                  >
+                  <div key={budget.id} className="budget-monitor-item">
                     <div className="budget-monitor-top">
                       <strong>{budget.category}</strong>
                       <span>{budget.status}</span>
@@ -1102,560 +1266,99 @@ function Analytics() {
                     </div>
 
                     <div className="budget-monitor-bottom">
-                      <span>
-                        Spent: {formatCurrency(budget.spent)}
+                      <span className="ll-tabular">
+                        Spent: {formatCurrency(budget.spent)} / {formatCurrency(budget.limit)}
                       </span>
-                      <span>
-                        Limit: {formatCurrency(budget.limit)}
-                      </span>
-                    </div>
-
-                    <div className="budget-monitor-bottom">
-                      <span>
+                      <span className="ll-tabular">
                         Projected: {formatCurrency(budget.projected)}
                       </span>
-                      <span>
-                        {budget.projected > budget.limit
-                          ? `Over by ${formatCurrency(
-                              budget.projected - budget.limit
-                            )}`
-                          : `Remaining: ${formatCurrency(
-                              budget.limit - budget.projected
-                            )}`}
-                      </span>
                     </div>
                   </div>
                 ))}
               </div>
             ) : (
-              <p>
-                No budgets available for prediction. Create a budget to activate
-                budget risk monitoring.
+              <p className="bento-muted-note">
+                Create a budget to track projected limits and get early warnings.
               </p>
             )}
           </div>
 
-          <div className="tek-panel" style={{ marginTop: "22px" }}>
-            <div className="panel-header">
-              <div>
-                <span className="section-eyebrow">ANOMALY DETECTION</span>
-                <h3>Unusual Spending Activity</h3>
-              </div>
-              <Activity size={20} />
-            </div>
-
-            {predictiveSpending.unusualSpending.length > 0 ? (
-              predictiveSpending.unusualSpending.map((item) => (
-                <div
-                  key={item.category}
-                  className="budget-monitor-item"
-                  style={{ padding: "14px 0" }}
-                >
-                  <strong>{item.category}</strong>
-                  <p>
-                    Spending is approximately {item.increase}% above its
-                    historical monthly average.
-                  </p>
+          <div className="bento-stack-col">
+            <div className="tek-panel">
+              <div className="panel-header">
+                <div>
+                  <span className="section-eyebrow">ACTION PLAN</span>
+                  <h3>Recommended adjustments</h3>
                 </div>
-              ))
-            ) : (
-              <p>
-                {predictiveSpending.hasHistoricalData
-                  ? "No unusual spending increases detected."
-                  : "Not enough historical spending data to identify unusual activity yet."}
+                <Zap size={19} />
+              </div>
+
+              <p className="bento-readable-p" style={{ marginBottom: 14 }}>
+                {predictiveSpending.recommendation}
               </p>
-            )}
-          </div>
 
-          <div className="tek-panel" style={{ marginTop: "22px" }}>
-            <div className="panel-header">
-              <div>
-                <span className="section-eyebrow">TEK ADVISORY</span>
-                <h3>Smart Recommendation</h3>
-              </div>
-              <Zap size={20} />
-            </div>
-
-            <p>{predictiveSpending.recommendation}</p>
-          </div>
-
-          {/* TEK Potential Savings Optimizer */}
-          <div className="tek-panel" style={{ marginTop: "22px" }}>
-            <div className="panel-header">
-              <div>
-                <span className="section-eyebrow">
-                  TEK RESOURCE OPTIMIZER
-                </span>
-                <h3>Potential Savings Optimizer</h3>
-              </div>
-              <Zap size={20} />
-            </div>
-
-            <div style={{ marginTop: "18px" }}>
-              <span className="section-eyebrow">
-                ESTIMATED SPENDING REDUCTION TARGET
-              </span>
-
-              <h2 style={{ margin: "8px 0", color: "#22d3ee" }}>
-                {formatCurrency(predictiveSpending.potentialSavings)}
-              </h2>
-
-              <p>
-                Estimated reduction needed to bring projected spending within
-                the identified budget limits. Actual savings are not guaranteed.
-              </p>
-            </div>
-
-            {predictiveSpending.topSavingsOpportunity ? (
-              <div style={{ marginTop: "18px" }}>
-                <span className="section-eyebrow">TOP SAVINGS OPPORTUNITY</span>
-
-                <h3 style={{ marginTop: "8px" }}>
-                  {predictiveSpending.topSavingsOpportunity.category}
-                </h3>
-
-                <p>
-                  Projected spending:{" "}
-                  {formatCurrency(
-                    predictiveSpending.topSavingsOpportunity.projected
-                  )}
-                </p>
-
-                <p>
-                  Budget limit:{" "}
-                  {formatCurrency(
-                    predictiveSpending.topSavingsOpportunity.limit
-                  )}
-                </p>
-
-                <p>
-                  Reduction target:{" "}
-                  <strong>
-                    {formatCurrency(
-                      predictiveSpending.topSavingsOpportunity.potentialSavings
-                    )}
-                  </strong>
-                </p>
-              </div>
-            ) : (
-              <p style={{ marginTop: "16px" }}>
-                No projected budget overruns detected. Keep maintaining your
-                current spending discipline.
-              </p>
-            )}
-          </div>
-
-          {/* TEK Smart Budget Recovery Planner */}
-          <div className="tek-panel" style={{ marginTop: "22px" }}>
-            <div className="panel-header">
-              <div>
-                <span className="section-eyebrow">
-                  TEK SYSTEM // PREDICTIVE ENGINE 013
-                </span>
-                <h3>Smart Budget Recovery Planner</h3>
-              </div>
-              <ShieldCheck size={20} />
-            </div>
-
-            <div style={{ marginTop: "18px" }}>
-              <span className="section-eyebrow">RECOVERY STATUS</span>
-
-              <h2
-                style={{
-                  margin: "8px 0",
-                  color:
-                    predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
-                      ? "#65db9b"
-                      : "#22d3ee",
-                }}
-              >
-                {predictiveSpending.recoveryStatus}
-              </h2>
-
-              <p>
-                {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
-                  ? "Your projected spending is currently within the identified budget limits. Maintain your spending discipline."
-                  : predictiveSpending.recoveryStatus === "RECOVERY REQUIRED"
-                    ? "Your projected spending exceeds the identified budget limits. Follow the daily reduction target to help bring spending under control."
-                    : "The month has ended. Review your spending and prepare your budget for the next month."}
-              </p>
-            </div>
-
-            <div className="analytics-stats-grid" style={{ marginTop: "20px" }}>
-              <div className="analytics-stat-card">
-                <span>DAYS REMAINING</span>
-                <h3>{predictiveSpending.recoveryDaysRemaining}</h3>
-                <p>Days left in this month</p>
-              </div>
-
-              <div className="analytics-stat-card">
-                <span>DAILY REDUCTION TARGET</span>
-                <h3>
-                  {formatCurrency(predictiveSpending.recoveryDailyTarget)}
-                </h3>
-                <p>Estimated reduction per remaining day</p>
-              </div>
-            </div>
-
-            <div style={{ marginTop: "18px" }}>
-              <span className="section-eyebrow">
-                TOTAL RECOVERY TARGET
-              </span>
-
-              <h2 style={{ margin: "8px 0", color: "#22d3ee" }}>
-                {formatCurrency(predictiveSpending.potentialSavings)}
-              </h2>
-
-              <p>
-                This is the estimated spending reduction needed to bring
-                projected spending within the identified budget limits.
-                It is a planning target, not guaranteed savings.
-              </p>
-            </div>
-          
-          </div>
-
-          {/* TEK Predictive Engine 014 - Smart Spending Action Planner */}
-          <div className="tek-panel" style={{ marginTop: "22px" }}>
-            <div className="panel-header">
-              <div>
-                <span className="section-eyebrow">
-                  TEK SYSTEM // PREDICTIVE ENGINE 014
-                </span>
-                <h3>Smart Spending Action Planner</h3>
-              </div>
-              <Zap size={20} />
-            </div>
-
-            <p style={{ marginTop: "12px" }}>
-              Convert spending predictions into practical daily actions
-              to help protect your monthly budget.
-            </p>
-
-            {predictiveSpending.spendingActions.length > 0 ? (
-              <div style={{ marginTop: "18px" }}>
-                {predictiveSpending.spendingActions.map((action) => (
-                  <div
-                    key={action.id}
-                    className="analytics-stat-card"
-                    style={{ marginBottom: "12px" }}
-                  >
-                    <span className="section-eyebrow">
-                      {action.priority}
-                    </span>
-
-                    <h3 style={{ margin: "8px 0" }}>
-                      {action.category}
-                    </h3>
-
-                    <p>{action.action}</p>
-
-                    <div style={{ marginTop: "12px" }}>
-                      <span className="section-eyebrow">
-                        POTENTIAL REDUCTION
-                      </span>
-                      <h3 style={{ color: "#22d3ee" }}>
-                        {formatCurrency(action.potentialSavings)}
-                      </h3>
+              {predictiveSpending.spendingActions.length > 0 && (
+                <div className="bento-action-list">
+                  {predictiveSpending.spendingActions.slice(0, 3).map((action) => (
+                    <div key={action.id} className="analytics-stat-card">
+                      <div className="bento-action-top">
+                        <span className="section-eyebrow">{action.priority}</span>
+                        <strong className="ll-tabular" style={{ color: "var(--bento-accent, #ff5226)" }}>
+                          Save {formatCurrency(action.potentialSavings)}
+                        </strong>
+                      </div>
+                      <h4>{action.category}</h4>
+                      <p>{action.action}</p>
                     </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div style={{ marginTop: "18px" }}>
-                <h3 style={{ color: "#65db9b" }}>
-                  NO ACTION REQUIRED
-                </h3>
-                <p>
-                  No budget overruns have been identified.
-                  Continue maintaining your spending discipline.
-                </p>
-              </div>
-            )}
-          </div>
-        </section>
-
-        <section className="tek-analytics-controls">
-
-          <div>
-            <span className="tek-section-eyebrow">
-              PERFORMANCE MONITOR
-            </span>
-            <h2>Financial overview</h2>
-          </div>
-
-          <div className="tek-period-selector">
-            {["1M", "3M", "6M"].map((item) => (
-              <button
-                key={item}
-                className={period === item ? "active" : ""}
-                onClick={() => setPeriod(item)}
-                type="button"
-              >
-                {item}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="tek-stats-grid">
-          <div className="tek-stat-card">
-            <div className="tek-stat-top">
-              <span className="tek-stat-icon">
-                <TrendingUp size={19} />
-              </span>
-              <span className="tek-stat-change">INFLOW</span>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="tek-stat-label">TOTAL INCOME</div>
-            <h3>{formatCurrency(selectedIncome)}</h3>
-            <div className="tek-stat-foot">SELECTED PERIOD</div>
-          </div>
-
-          <div className="tek-stat-card">
-            <div className="tek-stat-top">
-              <span className="tek-stat-icon">
-                <TrendingDown size={19} />
-              </span>
-              <span className="tek-stat-change">OUTFLOW</span>
-            </div>
-
-            <div className="tek-stat-label">TOTAL EXPENSES</div>
-            <h3>{formatCurrency(selectedExpenses)}</h3>
-            <div className="tek-stat-foot">SELECTED PERIOD</div>
-          </div>
-
-          <div className="tek-stat-card">
-            <div className="tek-stat-top">
-              <span className="tek-stat-icon">
-                <ShieldCheck size={19} />
-              </span>
-              <span className="tek-stat-change">RETAINED</span>
-            </div>
-
-            <div className="tek-stat-label">NET SAVINGS</div>
-            <h3>{formatCurrency(selectedSavings)}</h3>
-            <div className="tek-stat-foot">
-              INCOME MINUS EXPENSES
-            </div>
-          </div>
-
-          <div className="tek-stat-card">
-            <div className="tek-stat-top">
-              <span className="tek-stat-icon">
+            <div className="tek-panel">
+              <div className="panel-header">
+                <div>
+                  <span className="section-eyebrow">ANOMALIES</span>
+                  <h3>Unusual spending spikes</h3>
+                </div>
                 <Activity size={19} />
-              </span>
-              <span className="tek-stat-change">EFFICIENCY</span>
-            </div>
-
-            <div className="tek-stat-label">SAVINGS RATE</div>
-            <h3>{savingsRate.toFixed(1)}%</h3>
-            <div className="tek-stat-foot">
-              SAVINGS PERFORMANCE
-            </div>
-          </div>
-        </section>
-
-        <section className="tek-analytics-chart-grid">
-          <div className="tek-panel tek-analytics-main-chart">
-            <div className="tek-section-heading">
-              <div>
-                <span className="tek-section-eyebrow">
-                  CASH FLOW / 001
-                </span>
-                <h2>Income vs expenses</h2>
-                <p>Monthly resource movement</p>
               </div>
 
-              <span className="tek-chart-badge">{currency || "INR"}</span>
-            </div>
-
-            <div className="tek-chart-container">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={selectedData}>
-                  <defs>
-                    <linearGradient
-                      id="analyticsIncomeGradient"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#56e6df"
-                        stopOpacity={0.35}
-                      />
-                      <stop
-                        offset="95%"
-                        stopColor="#56e6df"
-                        stopOpacity={0}
-                      />
-                    </linearGradient>
-
-                    <linearGradient
-                      id="analyticsExpenseGradient"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#ff8585"
-                        stopOpacity={0.25}
-                      />
-                      <stop
-                        offset="95%"
-                        stopColor="#ff8585"
-                        stopOpacity={0}
-                      />
-                    </linearGradient>
-                  </defs>
-
-                  <CartesianGrid
-                    stroke="#234044"
-                    strokeDasharray="3 5"
-                    vertical={false}
-                  />
-
-                  <XAxis
-                    dataKey="month"
-                    stroke="#78999c"
-                    tickLine={false}
-                    axisLine={false}
-                  />
-
-                  <YAxis
-                    stroke="#78999c"
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={formatCompact}
-                    width={65}
-                  />
-
-                  <Tooltip
-                    contentStyle={{
-                      background: "#102326",
-                      border: "1px solid #31565a",
-                      borderRadius: "10px",
-                      color: "#eaffff",
-                    }}
-                    formatter={(value) => formatCurrency(value)}
-                  />
-
-                  <Area
-                    type="monotone"
-                    dataKey="income"
-                    name="Income"
-                    stroke="#56e6df"
-                    strokeWidth={3}
-                    fill="url(#analyticsIncomeGradient)"
-                  />
-
-                  <Area
-                    type="monotone"
-                    dataKey="expenses"
-                    name="Expenses"
-                    stroke="#ff8585"
-                    strokeWidth={3}
-                    fill="url(#analyticsExpenseGradient)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-
-            <div className="tek-chart-legend">
-              <span>
-                <i className="income-dot" /> INCOME
-              </span>
-              <span>
-                <i className="expense-dot" /> EXPENSES
-              </span>
-            </div>
-          </div>
-
-          <div className="tek-panel tek-analytics-category">
-            <div className="tek-section-heading">
-              <div>
-                <span className="tek-section-eyebrow">
-                  RESOURCE DISTRIBUTION / 002
-                </span>
-                <h2>Spending breakdown</h2>
-                <p>Category allocation for selected period</p>
-              </div>
-            </div>
-
-            <div className="tek-donut-container">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={categoryData}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={65}
-                    outerRadius={95}
-                    paddingAngle={4}
-                    stroke="none"
-                  >
-                    {categoryData.map((item) => (
-                      <Cell key={item.name} fill={item.color} />
-                    ))}
-                  </Pie>
-
-                  <Tooltip
-                    contentStyle={{
-                      background: "#102326",
-                      border: "1px solid #31565a",
-                      borderRadius: "10px",
-                      color: "#eaffff",
-                    }}
-                    formatter={(value) => formatCurrency(value)}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-
-              <div className="tek-donut-center">
-                <span>TOTAL SPEND</span>
-                <strong>
-                  {formatCompact(selectedExpenses)}
-                </strong>
-              </div>
-            </div>
-
-            <div className="tek-category-legend">
-              {categoryData.map((item) => (
-                <div
-                  className="tek-category-legend-row"
-                  key={item.name}
-                >
-                  <span>
-                    <i style={{ background: item.color }} />
-                    {item.name}
-                  </span>
-                  <strong>{formatCurrency(item.value)}</strong>
+              {predictiveSpending.unusualSpending.length > 0 ? (
+                <div className="budget-monitor-list">
+                  {predictiveSpending.unusualSpending.map((item) => (
+                    <div key={item.category} className="budget-monitor-item">
+                      <strong>{item.category}</strong>
+                      <p className="bento-readable-p">
+                        Roughly {Math.round(item.increase)}% above your 3-month average.
+                      </p>
+                    </div>
+                  ))}
                 </div>
-              ))}
-
-              {categoryData.length === 0 && (
-                <p>No expense categories recorded in this period.</p>
+              ) : (
+                <p className="bento-muted-note">
+                  {predictiveSpending.hasHistoricalData
+                    ? "No unusual spending spikes detected this month."
+                    : "Add transactions over at least two months to spot spending spikes."}
+                </p>
               )}
             </div>
           </div>
-        </section>
+        </div>
+      </section>
 
+      {/* 4. WEEKLY SPENDING & NEXT MONTH FORECAST */}
+      <div className="bento-two-col">
         <section className="tek-panel tek-weekly-panel">
           <div className="tek-section-heading">
             <div>
-              <span className="tek-section-eyebrow">
-                ACTIVITY TELEMETRY / 003
-              </span>
-              <h2>Weekly spending activity</h2>
-              <p>Daily resource consumption monitor</p>
+              <span className="tek-section-eyebrow">THIS WEEK</span>
+              <h2>Daily spending</h2>
+              <p>Monday through Sunday expenses</p>
             </div>
 
             <span className="tek-chart-badge">
-              <CalendarDays size={13} /> THIS WEEK
+              <CalendarDays size={13} /> 7 Days
             </span>
           </div>
 
@@ -1663,32 +1366,32 @@ function Analytics() {
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={weeklyData}>
                 <CartesianGrid
-                  stroke="#234044"
+                  stroke="rgba(255,255,255,0.07)"
                   strokeDasharray="3 5"
                   vertical={false}
                 />
 
                 <XAxis
                   dataKey="day"
-                  stroke="#78999c"
+                  stroke="#71717a"
                   tickLine={false}
                   axisLine={false}
                 />
 
                 <YAxis
-                  stroke="#78999c"
+                  stroke="#71717a"
                   tickLine={false}
                   axisLine={false}
                   tickFormatter={formatCompact}
-                  width={65}
+                  width={56}
                 />
 
                 <Tooltip
                   contentStyle={{
-                    background: "#102326",
-                    border: "1px solid #31565a",
-                    borderRadius: "10px",
-                    color: "#eaffff",
+                    background: "#18181c",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                    borderRadius: "12px",
+                    color: "#f4f4f5",
                   }}
                   formatter={(value) => formatCurrency(value)}
                 />
@@ -1696,8 +1399,9 @@ function Analytics() {
                 <Bar
                   dataKey="amount"
                   name="Spending"
-                  fill="#56e6df"
-                  radius={[6, 6, 0, 0]}
+                  fill="#9b6dff"
+                  radius={[8, 8, 8, 8]}
+                  maxBarSize={32}
                 />
               </BarChart>
             </ResponsiveContainer>
@@ -1707,301 +1411,271 @@ function Analytics() {
         <section className="tek-panel tek-weekly-panel">
           <div className="tek-section-heading">
             <div>
-              <span className="tek-section-eyebrow">
-                TEK PREDICTION ENGINE / 004
-              </span>
-              <h2>Financial forecasting</h2>
-              <p>Estimated financial performance using transaction history</p>
+              <span className="tek-section-eyebrow">OUTLOOK</span>
+              <h2>This month vs next month</h2>
+              <p>Based on your recent 3-month average</p>
             </div>
 
             <span className="tek-chart-badge">
-              <Activity size={13} /> AI PROJECTION
+              <Activity size={13} /> {forecastData.confidenceScore}% coverage
             </span>
           </div>
 
-          {!forecastData.hasCurrentMonthData &&
-          !forecastData.hasForecastHistory ? (
-            <p>
-              Not enough transaction data yet. Add income and expenses to
-              activate financial forecasting.
+          {!forecastData.hasCurrentMonthData && !forecastData.hasForecastHistory ? (
+            <p className="bento-muted-note">
+              Add income and expense records to unlock monthly projections.
             </p>
           ) : (
             <>
-              <div className="tek-stats-grid">
-                <div className="tek-stat-card">
-                  <div className="tek-stat-label">
-                    THIS MONTH · PROJECTED INCOME
-                  </div>
-                  <h3>
-                    {formatCurrency(forecastData.projectedIncome)}
-                  </h3>
-                  <div className="tek-stat-foot">
-                    ESTIMATED MONTH-END INFLOW
-                  </div>
-                </div>
-
-                <div className="tek-stat-card">
-                  <div className="tek-stat-label">
-                    THIS MONTH · PROJECTED EXPENSES
-                  </div>
-                  <h3>
-                    {formatCurrency(forecastData.projectedExpenses)}
-                  </h3>
-                  <div className="tek-stat-foot">
-                    ESTIMATED MONTH-END OUTFLOW
-                  </div>
-                </div>
-
-                <div className="tek-stat-card">
-                  <div className="tek-stat-label">
-                    THIS MONTH · PROJECTED SAVINGS
-                  </div>
-                  <h3>
-                    {formatCurrency(forecastData.projectedSavings)}
-                  </h3>
-                  <div className="tek-stat-foot">
-                    ESTIMATED INCOME MINUS EXPENSES
-                  </div>
-                </div>
+              <div className="tek-weekly-chart">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={forecastChartData}>
+                    <CartesianGrid
+                      stroke="rgba(255,255,255,0.07)"
+                      strokeDasharray="3 5"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="month"
+                      stroke="#71717a"
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <YAxis
+                      stroke="#71717a"
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={formatCompact}
+                      width={56}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        background: "#18181c",
+                        border: "1px solid rgba(255,255,255,0.12)",
+                        borderRadius: "12px",
+                        color: "#f4f4f5",
+                      }}
+                      formatter={(value) => formatCurrency(value)}
+                    />
+                    <Bar
+                      dataKey="income"
+                      name="Income"
+                      fill="#10d990"
+                      radius={[8, 8, 8, 8]}
+                      maxBarSize={32}
+                    />
+                    <Bar
+                      dataKey="expenses"
+                      name="Expenses"
+                      fill="#ff5226"
+                      radius={[8, 8, 8, 8]}
+                      maxBarSize={32}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
 
-              <div className="tek-stats-grid" style={{ marginTop: 22 }}>
-                <div className="tek-stat-card">
-                  <div className="tek-stat-top">
-                    <span className="tek-stat-icon">
-                      <ShieldCheck size={19} />
-                    </span>
-                    <span className="tek-stat-change">
-                      {forecastData.confidenceScore}%
-                    </span>
-                  </div>
-                  <div className="tek-stat-label">FORECAST DATA COVERAGE</div>
-                  <h3>{forecastData.confidenceLabel}</h3>
-                  <div className="tek-stat-foot">
-                    Based on available transaction history
-                  </div>
-                </div>
-
-                <div className="tek-stat-card">
-                  <div className="tek-stat-top">
-                    <span className="tek-stat-icon">
-                      {forecastData.spendingTrendPercent !== null &&
-                      forecastData.spendingTrendPercent > 5 ? (
-                        <TrendingUp size={19} />
-                      ) : (
-                        <TrendingDown size={19} />
-                      )}
-                    </span>
-                    <span className="tek-stat-change">
-                      {forecastData.spendingTrendPercent === null
-                        ? "—"
-                        : `${forecastData.spendingTrendPercent > 0 ? "+" : ""}${forecastData.spendingTrendPercent.toFixed(1)}%`}
-                    </span>
-                  </div>
-                  <div className="tek-stat-label">SPENDING TREND</div>
-                  <h3>{forecastData.spendingTrendLabel}</h3>
-                  <div className="tek-stat-foot">
-                    Latest completed month vs earlier-month average
-                  </div>
-                </div>
-
-                <div className="tek-stat-card">
-                  <div className="tek-stat-top">
-                    <span className="tek-stat-icon">
-                      <Activity size={19} />
-                    </span>
-                    <span className="tek-stat-change">RISK MONITOR</span>
-                  </div>
-                  <div className="tek-stat-label">PROJECTED FINANCIAL RISK</div>
-                  <h3>{unifiedRisk.label}</h3>
-                  <div className="tek-stat-foot">
-                    {unifiedRisk.message}
-                  </div>
-                </div>
-              </div>
-
-              <p style={{ marginTop: 12 }}>
-                Data coverage is a simple indicator based on available records,
-                not a statistical confidence guarantee. Spending trends require
-                historical monthly transactions.
+              <p className="bento-muted-note" style={{ marginTop: 12 }}>
+                <strong>Risk check:</strong> {unifiedRisk.label} — {unifiedRisk.message}
               </p>
-
-              <div className="tek-section-heading" style={{ marginTop: 28 }}>
-                <div>
-                  <span className="tek-section-eyebrow">
-                    FUTURE RESOURCE ESTIMATE
-                  </span>
-                  <h2>Next month forecast</h2>
-                  <p>
-                    Average of the previous three completed calendar months
-                  </p>
-                </div>
-              </div>
-
-              {forecastData.hasForecastHistory ? (
-                <>
-                  <div className="tek-weekly-chart">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={forecastChartData}>
-                        <CartesianGrid
-                          stroke="#234044"
-                          strokeDasharray="3 5"
-                          vertical={false}
-                        />
-
-                        <XAxis
-                          dataKey="month"
-                          stroke="#78999c"
-                          tickLine={false}
-                          axisLine={false}
-                        />
-
-                        <YAxis
-                          stroke="#78999c"
-                          tickLine={false}
-                          axisLine={false}
-                          tickFormatter={formatCompact}
-                          width={65}
-                        />
-
-                        <Tooltip
-                          contentStyle={{
-                            background: "#102326",
-                            border: "1px solid #31565a",
-                            borderRadius: "10px",
-                            color: "#eaffff",
-                          }}
-                          formatter={(value) => formatCurrency(value)}
-                        />
-
-                        <Bar
-                          dataKey="income"
-                          name="Income"
-                          fill="#56e6df"
-                          radius={[6, 6, 0, 0]}
-                        />
-
-                        <Bar
-                          dataKey="expenses"
-                          name="Expenses"
-                          fill="#ff8585"
-                          radius={[6, 6, 0, 0]}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-
-                  <div className="tek-stats-grid">
-                    <div className="tek-stat-card">
-                      <div className="tek-stat-label">
-                        NEXT MONTH · EXPECTED INCOME
-                      </div>
-                      <h3>{formatCurrency(forecastData.nextMonthIncome)}</h3>
-                    </div>
-
-                    <div className="tek-stat-card">
-                      <div className="tek-stat-label">
-                        NEXT MONTH · EXPECTED EXPENSES
-                      </div>
-                      <h3>{formatCurrency(forecastData.nextMonthExpenses)}</h3>
-                    </div>
-
-                    <div className="tek-stat-card">
-                      <div className="tek-stat-label">
-                        NEXT MONTH · EXPECTED SAVINGS
-                      </div>
-                      <h3>{formatCurrency(forecastData.nextMonthSavings)}</h3>
-                    </div>
-                  </div>
-
-                  <p style={{ marginTop: 16 }}>
-                    Forecast based on {forecastData.recordedMonths} of the
-                    previous three months containing transactions.
-                    These are estimates, not guaranteed outcomes.
-                  </p>
-                </>
-              ) : (
-                <p>
-                  Add transactions from previous months to activate the
-                  next-month forecast.
-                </p>
-              )}
             </>
           )}
         </section>
+      </div>
 
-        <section className="tek-analytics-insights">
-          <div className="tek-insight-heading">
-            <Zap size={18} />
-
+      {/* 5. RECURRING BILLS & BEHAVIORAL SPENDING TRIGGERS */}
+      <div className="bento-two-col">
+        <section className="tek-panel">
+          <div className="panel-header">
             <div>
-              <span className="tek-section-eyebrow">
-                TEK INTELLIGENCE ENGINE
-              </span>
-              <h2>Financial insights</h2>
+              <span className="section-eyebrow">SUBSCRIPTION DETECTOR</span>
+              <h3>Recurring bills &amp; price creep</h3>
             </div>
+            <Repeat size={19} />
           </div>
 
-          <div className="tek-insight-grid">
-            <article className="tek-insight-card">
-              <span className="tek-insight-icon positive">
-                <TrendingUp size={20} />
-              </span>
-
-              <div>
-                <h3>
-                  {selectedSavings >= 0
-                    ? "Positive savings performance"
-                    : "Spending exceeds income"}
-                </h3>
-
-                <p>
-                  {selectedSavings >= 0
-                    ? `Your selected period has a savings rate of ${savingsRate.toFixed(1)}%. Your income exceeds your expenses.`
-                    : `Your expenses exceed your income by ${formatCurrency(Math.abs(selectedSavings))} during the selected period.`}
-                </p>
+          {intelligence?.recurring?.recurringBills?.length > 0 ? (
+            <>
+              <div className="bento-intel-summary-strip">
+                <div>
+                  <span>MONTHLY COMMITTED</span>
+                  <strong className="ll-tabular">
+                    {formatCurrency(intelligence.recurring.totalMonthlyRecurring)}
+                  </strong>
+                </div>
+                <div>
+                  <span>ANNUALIZED DRAIN</span>
+                  <strong className="ll-tabular">
+                    {formatCurrency(intelligence.recurring.totalAnnualRecurring)}
+                  </strong>
+                </div>
+                <div>
+                  <span>PRICE HIKES</span>
+                  <strong
+                    className="ll-tabular"
+                    style={{
+                      color:
+                        intelligence.recurring.priceHikeCount > 0
+                          ? "#ff5a52"
+                          : "#10d990",
+                    }}
+                  >
+                    {intelligence.recurring.priceHikeCount}
+                  </strong>
+                </div>
               </div>
-            </article>
 
-            <article className="tek-insight-card">
-              <span className="tek-insight-icon neutral">
-                <PieIcon size={20} />
-              </span>
-
-              <div>
-                <h3>Top spending category</h3>
-
-                <p>
-                  {topCategory
-                    ? `${topCategory.name} is your largest spending category at ${formatCurrency(topCategory.value)}.`
-                    : "No expense categories are available for this period yet."}
-                </p>
+              <div className="bento-recurring-list">
+                {intelligence.recurring.recurringBills.slice(0, 6).map((item) => (
+                  <div key={item.id} className="bento-recurring-row">
+                    <div className="bento-recurring-main">
+                      <div className="bento-recurring-title">
+                        <strong>{item.merchant}</strong>
+                        <span className="bento-cadence-tag">{item.cadence}</span>
+                        {item.hasPriceHike && (
+                          <span className="bento-hike-tag">
+                            <AlertTriangle size={11} /> +{item.priceChangePct}% hike
+                          </span>
+                        )}
+                      </div>
+                      <small>
+                        Next expected {item.nextExpectedDate}
+                        {item.dueSoon ? ` · due in ${item.daysUntilNext}d` : ""} ·{" "}
+                        {item.occurrences} cycles detected
+                      </small>
+                    </div>
+                    <div className="bento-recurring-amt">
+                      <strong className="ll-tabular">
+                        {formatCurrency(item.latestAmount)}
+                      </strong>
+                      <small className="ll-tabular">
+                        {formatCurrency(item.annualCost)}/yr
+                      </small>
+                    </div>
+                  </div>
+                ))}
               </div>
-            </article>
-
-            <article className="tek-insight-card">
-              <span className="tek-insight-icon positive">
-                <ShieldCheck size={20} />
-              </span>
-
-              <div>
-                <h3>Resource protection</h3>
-
-                <p>
-                  You retained {formatCurrency(selectedSavings)} after
-                  expenses during the selected period.
-                </p>
-              </div>
-            </article>
-          </div>
+            </>
+          ) : (
+            <p className="bento-muted-note">
+              Add at least two cycles of repeating expenses (or import a bank CSV) to automatically detect recurring subscriptions and price hikes.
+            </p>
+          )}
         </section>
 
-        <footer className="tek-footer">
-          <span>LIFELEDGER FINANCIAL SYSTEM</span>
-          <span>TEK DATABASE • ANALYTICS ONLINE</span>
-        </footer>
-      </main>
-    </div>
+        <section className="tek-panel">
+          <div className="panel-header">
+            <div>
+              <span className="section-eyebrow">BEHAVIORAL PATTERNS</span>
+              <h3>Spending triggers</h3>
+            </div>
+            <Activity size={19} />
+          </div>
+
+          {intelligence?.behavior?.hasEnoughData ? (
+            <div className="bento-triggers-list">
+              {intelligence.behavior.triggers.map((trigger) => {
+                const barColor =
+                  trigger.severity === "warning"
+                    ? "#ff5a52"
+                    : trigger.severity === "watch"
+                      ? "#facc15"
+                      : "#10d990";
+                return (
+                  <div key={trigger.id} className="bento-trigger-card">
+                    <div className="bento-trigger-top">
+                      <strong>{trigger.label}</strong>
+                      <span
+                        className="bento-trigger-metric ll-tabular"
+                        style={{ color: barColor }}
+                      >
+                        {trigger.metric}
+                      </span>
+                    </div>
+                    <div className="bento-bar-track">
+                      <div
+                        className="bento-bar-fill"
+                        style={{
+                          width: `${Math.min(100, Math.max(8, trigger.score))}%`,
+                          background: barColor,
+                        }}
+                      />
+                    </div>
+                    <p>{trigger.insight}</p>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="bento-muted-note">
+              Log a few more transactions across weekdays and weekends to uncover behavioral spending triggers like payday drift and weekend spikes.
+            </p>
+          )}
+        </section>
+      </div>
+
+      {/* 6. KEY TAKEAWAYS */}
+      <section className="tek-analytics-insights">
+        <div className="tek-insight-heading">
+          <Zap size={18} />
+          <div>
+            <span className="tek-section-eyebrow">SUMMARY</span>
+            <h2>Key takeaways</h2>
+          </div>
+        </div>
+
+        <div className="tek-insight-grid">
+          <article className="tek-insight-card">
+            <span className="tek-insight-icon positive">
+              <TrendingUp size={20} />
+            </span>
+
+            <div>
+              <h3>
+                {selectedSavings >= 0
+                  ? "Positive net savings"
+                  : "Spending exceeds income"}
+              </h3>
+
+              <p>
+                {selectedSavings >= 0
+                  ? `You saved ${savingsRate.toFixed(1)}% of your income over the selected period.`
+                  : `Your expenses exceeded income by ${formatCurrency(Math.abs(selectedSavings))} over the selected period.`}
+              </p>
+            </div>
+          </article>
+
+          <article className="tek-insight-card">
+            <span className="tek-insight-icon neutral">
+              <PieIcon size={20} />
+            </span>
+
+            <div>
+              <h3>Top spending category</h3>
+              <p>
+                {topCategory
+                  ? `${topCategory.name} is your largest category at ${formatCurrency(topCategory.value)}.`
+                  : "No expense categories recorded in this period yet."}
+              </p>
+            </div>
+          </article>
+
+          <article className="tek-insight-card">
+            <span className="tek-insight-icon positive">
+              <ShieldCheck size={20} />
+            </span>
+
+            <div>
+              <h3>Retained balance</h3>
+              <p>
+                You kept {formatCurrency(selectedSavings)} after expenses during
+                the {period} period.
+              </p>
+            </div>
+          </article>
+        </div>
+      </section>
+    </AppShell>
   );
 }
 

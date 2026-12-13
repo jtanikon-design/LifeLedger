@@ -1,6 +1,6 @@
-
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -9,13 +9,30 @@ import {
 
 import API from "../services/api";
 import { useAuth } from "./AuthContext";
+import { getLifestyleConfig, LIFESTYLE_LIST } from "../config/lifestyles";
 
 const FinanceContext = createContext(null);
 
-// Default data is used only as a fallback for formatting and normalization.
 const initialTransactions = [];
 const initialBudgets = [];
-const initialGoals = [];
+
+const defaultPreferences = {
+  currency: "INR",
+  theme: "dark",
+  lifestyleMode: "individual",
+  notifications: true,
+  budgetAlerts: true,
+  goalAlerts: true,
+  curatedProfile: null,
+  surveyCompleted: false,
+};
+
+const currencyLocales = {
+  INR: "en-IN",
+  USD: "en-US",
+  EUR: "de-DE",
+  GBP: "en-GB",
+};
 
 function loadData(key, fallback) {
   try {
@@ -53,6 +70,7 @@ function normalizeDatabaseGoal(goal) {
   return {
     id: goal.id,
     name: goal.name,
+    category: goal.category || "Savings",
     target: Number(goal.target) || 0,
     saved: Number(goal.saved) || 0,
     deadline: goal.deadline || "",
@@ -60,7 +78,41 @@ function normalizeDatabaseGoal(goal) {
   };
 }
 
-// Check whether a legacy item already exists in the database.
+function normalizeDatabasePreferences(raw) {
+  if (!raw || typeof raw !== "object") return { ...defaultPreferences };
+
+  const rawMode = raw.lifestyle_mode || raw.lifestyleMode || "individual";
+  const lifestyleMode = LIFESTYLE_LIST.includes(rawMode)
+    ? rawMode
+    : "individual";
+
+  return {
+    currency: raw.currency || "INR",
+    theme: "dark",
+    lifestyleMode,
+    notifications: raw.notifications !== undefined ? Boolean(raw.notifications) : true,
+    budgetAlerts:
+      raw.budget_alerts !== undefined
+        ? Boolean(raw.budget_alerts)
+        : raw.budgetAlerts !== undefined
+          ? Boolean(raw.budgetAlerts)
+          : true,
+    goalAlerts:
+      raw.goal_alerts !== undefined
+        ? Boolean(raw.goal_alerts)
+        : raw.goalAlerts !== undefined
+          ? Boolean(raw.goalAlerts)
+          : true,
+    curatedProfile: raw.curated_profile ?? raw.curatedProfile ?? null,
+    surveyCompleted:
+      raw.survey_completed !== undefined
+        ? Boolean(raw.survey_completed)
+        : raw.surveyCompleted !== undefined
+          ? Boolean(raw.surveyCompleted)
+          : false,
+  };
+}
+
 function sameTransaction(a, b) {
   return (
     a.title === b.title &&
@@ -91,24 +143,21 @@ function sameGoal(a, b) {
 
 export function FinanceProvider({ children }) {
   const { user } = useAuth();
-
   const userId = user?.id;
 
-  // Every account receives separate browser storage keys.
   const storagePrefix = `lifeledger-user-${userId}`;
-
   const transactionStorageKey = `${storagePrefix}-transactions`;
   const budgetStorageKey = `${storagePrefix}-budgets`;
   const goalStorageKey = `${storagePrefix}-goals`;
   const preferencesStorageKey = `${storagePrefix}-preferences`;
 
   const [transactions, setTransactions] = useState(() => {
-    const saved = loadData(transactionStorageKey, []);
-    return Array.isArray(saved) ? saved : [];
+    const saved = loadData(transactionStorageKey, initialTransactions);
+    return Array.isArray(saved) ? saved : initialTransactions;
   });
 
   const [budgets, setBudgets] = useState(() =>
-    normalizeBudgets(loadData(budgetStorageKey, []))
+    normalizeBudgets(loadData(budgetStorageKey, initialBudgets))
   );
 
   const [goals, setGoals] = useState(() => {
@@ -116,58 +165,178 @@ export function FinanceProvider({ children }) {
     return Array.isArray(saved) ? saved : [];
   });
 
-  const [currency, setCurrency] = useState(() => {
-    const preferences = loadData(preferencesStorageKey, {});
-    return preferences.currency || "INR";
-  });
-  const [syncState, setSyncState] = useState("loading"); // "loading" | "synced" | "error"
+  const [preferences, setPreferences] = useState(() =>
+    normalizeDatabasePreferences(loadData(preferencesStorageKey, defaultPreferences))
+  );
 
+  const [syncState, setSyncState] = useState("loading");
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
-  const syncStarted = useRef(false);
+  const currency = preferences.currency || "INR";
+  const theme = "dark";
+  const lifestyleMode = preferences.lifestyleMode || "individual";
+  const lifestyleConfig = getLifestyleConfig(lifestyleMode);
+  const curatedProfile = preferences.curatedProfile || null;
+  const surveyCompleted = Boolean(preferences.surveyCompleted);
 
-  // Load account data and safely handle the old browser backup.
+  const showToast = useCallback((message, type = "info") => {
+    if (!message) return;
+
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+
+    setToast({ message, type });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, 4200);
+  }, []);
+
   useEffect(() => {
-    if (!userId || syncStarted.current) return;
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
-    syncStarted.current = true;
+  // Apply theme & lifestyle globally to document root
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-lifestyle", lifestyleMode);
+  }, [lifestyleMode]);
+
+  const setCurrency = useCallback((nextCurrency) => {
+    setPreferences((previous) => ({
+      ...previous,
+      currency: nextCurrency || "INR",
+    }));
+  }, []);
+
+  const setTheme = useCallback((nextTheme) => {
+    setPreferences((previous) => ({
+      ...previous,
+      theme: nextTheme === "light" ? "light" : "dark",
+    }));
+  }, []);
+
+  const preferencesRef = useRef(preferences);
+  useEffect(() => {
+    preferencesRef.current = preferences;
+  }, [preferences]);
+
+  const setLifestyleMode = useCallback(
+    async (nextMode, persist = true) => {
+      const safeMode = LIFESTYLE_LIST.includes(nextMode)
+        ? nextMode
+        : "individual";
+      const nextPreferences = {
+        ...preferencesRef.current,
+        lifestyleMode: safeMode,
+      };
+
+      setPreferences(nextPreferences);
+
+      if (persist && userId) {
+        try {
+          const response = await API.put("/settings/preferences", {
+            currency: nextPreferences.currency,
+            theme: nextPreferences.theme,
+            lifestyleMode: safeMode,
+            notifications: nextPreferences.notifications,
+            budgetAlerts: nextPreferences.budgetAlerts,
+            goalAlerts: nextPreferences.goalAlerts,
+            weeklyReport: nextPreferences.weeklyReport,
+          });
+          if (response.data?.preferences) {
+            setPreferences(
+              normalizeDatabasePreferences(response.data.preferences)
+            );
+          }
+          showToast(
+            `Switched to ${getLifestyleConfig(safeMode).label} mode.`,
+            "success"
+          );
+        } catch (error) {
+          console.error("Could not persist lifestyle mode:", error);
+          showToast("Switched layout locally. Save in Settings to sync.", "info");
+        }
+      }
+    },
+    [userId, showToast]
+  );
+
+  const updatePreferencesState = useCallback((nextPreferences) => {
+    setPreferences((previous) => ({
+      ...previous,
+      ...normalizeDatabasePreferences({ ...previous, ...nextPreferences }),
+    }));
+  }, []);
+
+  const submitSurvey = useCallback(
+    async ({ answers = {}, currency: nextCurrency, skip = false } = {}) => {
+      try {
+        const response = await API.post("/settings/survey", {
+          answers,
+          currency: nextCurrency,
+          skip,
+        });
+
+        if (response.data?.preferences) {
+          setPreferences(
+            normalizeDatabasePreferences(response.data.preferences)
+          );
+        }
+
+        if (!skip && response.data?.curatedProfile) {
+          showToast(
+            `Workspace curated for ${response.data.curatedProfile.archetypeName}.`,
+            "success"
+          );
+        }
+
+        return response.data;
+      } catch (error) {
+        console.error("Survey analysis failed:", error);
+        showToast(
+          error.response?.data?.message || "Could not analyze your profile.",
+          "error"
+        );
+        return null;
+      }
+    },
+    [showToast]
+  );
+
+  // Sync user's transactions, budgets, goals, and preferences from the database
+  useEffect(() => {
+    if (!userId) return;
 
     let cancelled = false;
 
     const syncFinanceData = async () => {
       try {
-        // Load only the currently authenticated user's database records.
         const [
           transactionResponse,
           budgetResponse,
           goalResponse,
+          preferencesResponse,
         ] = await Promise.all([
           API.get("/transactions"),
           API.get("/budgets"),
           API.get("/goals"),
+          API.get("/settings/preferences").catch(() => ({ data: { success: false } })),
         ]);
 
-        let serverTransactions =
-          transactionResponse.data.transactions || [];
-
-        let serverBudgets =
-          budgetResponse.data.budgets || [];
-
-        let serverGoals =
-          goalResponse.data.goals || [];
-
-        /*
-          LEGACY DATA PROTECTION
-
-          Old versions used shared browser storage keys.
-          We allow that old backup to migrate only once.
-
-          If the old migration flags already exist, the
-          previous migration has already been attempted.
-          We never copy that shared backup into another account.
-        */
+        let serverTransactions = transactionResponse.data.transactions || [];
+        let serverBudgets = budgetResponse.data.budgets || [];
+        let serverGoals = goalResponse.data.goals || [];
 
         const ownerKey = "lifeledger-legacy-migration-owner";
-
         const oldMigrationFlags = [
           "lifeledger-transactions-migrated-to-api",
           "lifeledger-budgets-migrated-to-api",
@@ -177,32 +346,21 @@ export function FinanceProvider({ children }) {
         let migrationOwner = localStorage.getItem(ownerKey);
 
         if (!migrationOwner) {
-          const oldMigrationAlreadyAttempted =
-            oldMigrationFlags.some(
-              (key) => localStorage.getItem(key) === "true"
-            );
-
-          if (oldMigrationAlreadyAttempted) {
-            migrationOwner = "legacy-already-migrated";
-
-            localStorage.setItem(ownerKey, migrationOwner);
-          } else {
-            migrationOwner = `pending-${userId}`;
-
-            localStorage.setItem(ownerKey, migrationOwner);
-          }
-        }
-
-        const currentUserOwnsLegacyData =
-          migrationOwner === `pending-${userId}`;
-
-        if (currentUserOwnsLegacyData) {
-          // Migrate old transactions.
-          const legacyTransactions = loadData(
-            "lifeledger-transactions",
-            []
+          const oldMigrationAlreadyAttempted = oldMigrationFlags.some(
+            (key) => localStorage.getItem(key) === "true"
           );
 
+          migrationOwner = oldMigrationAlreadyAttempted
+            ? "legacy-already-migrated"
+            : `pending-${userId}`;
+
+          localStorage.setItem(ownerKey, migrationOwner);
+        }
+
+        const currentUserOwnsLegacyData = migrationOwner === `pending-${userId}`;
+
+        if (currentUserOwnsLegacyData) {
+          const legacyTransactions = loadData("lifeledger-transactions", []);
           if (Array.isArray(legacyTransactions)) {
             for (const transaction of legacyTransactions) {
               const valid =
@@ -214,12 +372,7 @@ export function FinanceProvider({ children }) {
                 transaction.date;
 
               if (!valid) continue;
-
-              if (
-                serverTransactions.some((saved) =>
-                  sameTransaction(saved, transaction)
-                )
-              ) {
+              if (serverTransactions.some((saved) => sameTransaction(saved, transaction))) {
                 continue;
               }
 
@@ -230,16 +383,11 @@ export function FinanceProvider({ children }) {
                 category: transaction.category || "Other",
                 date: transaction.date,
               });
-
               serverTransactions.push(response.data.transaction);
             }
           }
 
-          // Migrate old budgets.
-          const legacyBudgets = normalizeBudgets(
-            loadData("lifeledger-budgets", [])
-          );
-
+          const legacyBudgets = normalizeBudgets(loadData("lifeledger-budgets", []));
           for (const budget of legacyBudgets) {
             const valid =
               budget &&
@@ -248,12 +396,7 @@ export function FinanceProvider({ children }) {
               Number(budget.limit) > 0;
 
             if (!valid) continue;
-
-            if (
-              serverBudgets.some((saved) =>
-                sameBudget(saved, budget)
-              )
-            ) {
+            if (serverBudgets.some((saved) => sameBudget(saved, budget))) {
               continue;
             }
 
@@ -263,16 +406,10 @@ export function FinanceProvider({ children }) {
               limit: Number(budget.limit),
               spent: Number(budget.spent) || 0,
             });
-
             serverBudgets.push(response.data.budget);
           }
 
-          // Migrate old goals.
-          const legacyGoals = loadData(
-            "lifeledger-goals",
-            []
-          );
-
+          const legacyGoals = loadData("lifeledger-goals", []);
           if (Array.isArray(legacyGoals)) {
             for (const goal of legacyGoals) {
               const valid =
@@ -282,73 +419,57 @@ export function FinanceProvider({ children }) {
                 Number(goal.target) > 0;
 
               if (!valid) continue;
-
-              if (
-                serverGoals.some((saved) =>
-                  sameGoal(saved, goal)
-                )
-              ) {
+              if (serverGoals.some((saved) => sameGoal(saved, goal))) {
                 continue;
               }
 
               const response = await API.post("/goals", {
                 name: goal.name,
+                category: goal.category || "Savings",
                 target: Number(goal.target),
                 saved: Number(goal.saved) || 0,
                 deadline: goal.deadline || "",
                 color: goal.color || "",
               });
-
               serverGoals.push(response.data.goal);
             }
           }
 
-          // Migration completed for this account.
           localStorage.setItem(ownerKey, String(userId));
-        }
 
-        // Fetch the final database records after migration.
-        const [
-          finalTransactions,
-          finalBudgets,
-          finalGoals,
-        ] = await Promise.all([
-          API.get("/transactions"),
-          API.get("/budgets"),
-          API.get("/goals"),
-        ]);
+          const [finalTransactions, finalBudgets, finalGoals] = await Promise.all([
+            API.get("/transactions"),
+            API.get("/budgets"),
+            API.get("/goals"),
+          ]);
+
+          serverTransactions = finalTransactions.data.transactions || [];
+          serverBudgets = finalBudgets.data.budgets || [];
+          serverGoals = finalGoals.data.goals || [];
+        }
 
         if (cancelled) return;
 
-        setTransactions(
-          finalTransactions.data.transactions || []
-        );
+        setTransactions(serverTransactions);
+        setBudgets(serverBudgets.map(normalizeDatabaseBudget));
+        setGoals(serverGoals.map(normalizeDatabaseGoal));
 
-        setBudgets(
-          (finalBudgets.data.budgets || []).map(
-            normalizeDatabaseBudget
-          )
-        );
-
-        setGoals(
-          (finalGoals.data.goals || []).map(
-            normalizeDatabaseGoal
-          )
-        );
+        if (preferencesResponse.data?.success && preferencesResponse.data.preferences) {
+          setPreferences(
+            normalizeDatabasePreferences(preferencesResponse.data.preferences)
+          );
+        }
 
         setSyncState("synced");
-
-        console.log(
-          `LIFELEDGER FINANCIAL DATA SYNCED FOR USER ${userId}`
-        );
       } catch (error) {
         console.error("Finance database sync failed:", error);
 
         if (!cancelled) {
           setSyncState("error");
-          window.alert(
+          showToast(
             error.response?.data?.message ||
-              "Could not connect to the LifeLedger database. Please check your backend."
+              "Could not connect to the LifeLedger database.",
+            "error"
           );
         }
       }
@@ -359,409 +480,335 @@ export function FinanceProvider({ children }) {
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, showToast]);
 
-  // Save transactions to this account's private browser backup.
+  // Persist private browser backups
   useEffect(() => {
     if (!userId) return;
-
-    localStorage.setItem(
-      transactionStorageKey,
-      JSON.stringify(transactions)
-    );
+    localStorage.setItem(transactionStorageKey, JSON.stringify(transactions));
   }, [transactions, transactionStorageKey, userId]);
 
-  // Save budgets to this account's private browser backup.
   useEffect(() => {
     if (!userId) return;
-
-    localStorage.setItem(
-      budgetStorageKey,
-      JSON.stringify(budgets)
-    );
+    localStorage.setItem(budgetStorageKey, JSON.stringify(budgets));
   }, [budgets, budgetStorageKey, userId]);
 
-  // Save goals to this account's private browser backup.
   useEffect(() => {
     if (!userId) return;
-
-    localStorage.setItem(
-      goalStorageKey,
-      JSON.stringify(goals)
-    );
+    localStorage.setItem(goalStorageKey, JSON.stringify(goals));
   }, [goals, goalStorageKey, userId]);
 
-  // Save this account's currency preference.
   useEffect(() => {
     if (!userId) return;
+    localStorage.setItem(preferencesStorageKey, JSON.stringify(preferences));
+  }, [preferences, preferencesStorageKey, userId]);
 
-    const preferences = loadData(
-      preferencesStorageKey,
-      {}
-    );
-
-    localStorage.setItem(
-      preferencesStorageKey,
-      JSON.stringify({
-        ...preferences,
+  const formatCurrency = useCallback(
+    (amount) => {
+      const locale = currencyLocales[currency] || "en-IN";
+      return new Intl.NumberFormat(locale, {
+        style: "currency",
         currency,
-      })
-    );
-  }, [currency, preferencesStorageKey, userId]);
+        maximumFractionDigits: 0,
+      }).format(Number(amount) || 0);
+    },
+    [currency]
+  );
 
-  // Shared currency formatter.
-  const formatCurrency = (amount) => {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency,
-      maximumFractionDigits: 0,
-    }).format(Number(amount) || 0);
-  };
-
-  // ADD TRANSACTION.
-  const addTransaction = async (transaction) => {
+  const ensureSynced = useCallback(() => {
     if (syncState !== "synced") {
-      window.alert(
+      showToast(
         syncState === "loading"
           ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed."
+          : "Cannot perform operation because database synchronization failed.",
+        "error"
       );
-      return null;
+      return false;
     }
+    return true;
+  }, [syncState, showToast]);
+
+  // ADD TRANSACTION
+  const addTransaction = async (transaction) => {
+    if (!ensureSynced()) return null;
 
     try {
-      const response = await API.post(
-        "/transactions",
-        transaction
-      );
-
+      const response = await API.post("/transactions", transaction);
       const savedTransaction = response.data.transaction;
 
-      setTransactions((previous) => [
-        savedTransaction,
-        ...previous,
-      ]);
-
+      setTransactions((previous) => [savedTransaction, ...previous]);
+      showToast("Transaction added successfully.", "success");
       return savedTransaction;
     } catch (error) {
       console.error("Could not add transaction:", error);
-
-      window.alert(
-        error.response?.data?.message ||
-          "Could not save transaction. Check your backend server."
+      showToast(
+        error.response?.data?.message || "Could not save transaction.",
+        "error"
       );
-
       return null;
     }
   };
 
-  // DELETE TRANSACTION.
-  const deleteTransaction = async (id) => {
-    if (syncState !== "synced") {
-      window.alert(
-        syncState === "loading"
-          ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed."
+  // UPDATE TRANSACTION
+  const updateTransaction = async (id, updatedTransaction) => {
+    if (!ensureSynced()) return null;
+
+    try {
+      const response = await API.put(`/transactions/${id}`, updatedTransaction);
+      const savedTransaction = response.data.transaction;
+
+      setTransactions((previous) =>
+        previous.map((item) =>
+          String(item.id) === String(id) ? savedTransaction : item
+        )
       );
-      return false;
+      showToast("Transaction updated successfully.", "success");
+      return savedTransaction;
+    } catch (error) {
+      console.error("Could not update transaction:", error);
+      showToast(
+        error.response?.data?.message || "Could not update transaction.",
+        "error"
+      );
+      return null;
     }
+  };
+
+  // DELETE TRANSACTION
+  const deleteTransaction = async (id) => {
+    if (!ensureSynced()) return false;
 
     try {
       await API.delete(`/transactions/${id}`);
-
       setTransactions((previous) =>
-        previous.filter(
-          (transaction) => transaction.id !== id
-        )
+        previous.filter((transaction) => transaction.id !== id)
       );
-
+      showToast("Transaction deleted.", "success");
       return true;
     } catch (error) {
       console.error("Could not delete transaction:", error);
-
-      window.alert(
-        error.response?.data?.message ||
-          "Could not delete transaction."
+      showToast(
+        error.response?.data?.message || "Could not delete transaction.",
+        "error"
       );
-
       return false;
     }
   };
 
-  // ADD BUDGET.
-  const addBudget = async (budget) => {
-    if (syncState !== "synced") {
-      window.alert(
-        syncState === "loading"
-          ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed."
+  // BULK IMPORT TRANSACTIONS (CSV)
+  const bulkImportTransactions = async (rows) => {
+    if (!ensureSynced()) return null;
+
+    try {
+      const response = await API.post("/transactions/bulk", {
+        rows,
+      });
+
+      const {
+        transactions: updatedList,
+        importedCount = 0,
+        skippedDuplicates = 0,
+      } = response.data;
+
+      if (Array.isArray(updatedList)) {
+        setTransactions(updatedList);
+      }
+
+      const duplicateNote =
+        skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicates skipped)` : "";
+      showToast(
+        `Imported ${importedCount} transaction${importedCount === 1 ? "" : "s"}${duplicateNote}.`,
+        "success"
+      );
+
+      return response.data;
+    } catch (error) {
+      console.error("Could not import transactions:", error);
+      showToast(
+        error.response?.data?.message || "Could not import CSV transactions.",
+        "error"
       );
       return null;
     }
+  };
+
+  // ADD BUDGET
+  const addBudget = async (budget) => {
+    if (!ensureSynced()) return null;
 
     try {
       const response = await API.post("/budgets", {
         name: budget.name || budget.category || "Unnamed Budget",
-        category: budget.category || "Custom",
+        category: budget.category || "Overall",
         limit: Number(budget.limit),
         spent: Number(budget.spent) || 0,
       });
 
-      const savedBudget = normalizeDatabaseBudget(
-        response.data.budget
-      );
-
-      setBudgets((previous) => [
-        ...previous,
-        savedBudget,
-      ]);
-
+      const savedBudget = normalizeDatabaseBudget(response.data.budget);
+      setBudgets((previous) => [...previous, savedBudget]);
+      showToast("Budget created successfully.", "success");
       return savedBudget;
     } catch (error) {
       console.error("Could not add budget:", error);
-
-      window.alert(
-        error.response?.data?.message ||
-          "Could not save budget. Check your backend server."
+      showToast(
+        error.response?.data?.message || "Could not save budget.",
+        "error"
       );
-
       return null;
     }
   };
 
-  // UPDATE BUDGET.
+  // UPDATE BUDGET
   const updateBudget = async (id, updatedBudget) => {
-    if (syncState !== "synced") {
-      window.alert(
-        syncState === "loading"
-          ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed."
-      );
-      return false;
-    }
+    if (!ensureSynced()) return false;
 
     try {
       const currentBudget = budgets.find(
         (budget) => String(budget.id) === String(id)
       );
-
       if (!currentBudget) return false;
 
-      const mergedBudget = {
-        ...currentBudget,
-        ...updatedBudget,
-      };
+      const mergedBudget = { ...currentBudget, ...updatedBudget };
 
       const response = await API.put(`/budgets/${id}`, {
         name: mergedBudget.name,
-        category: mergedBudget.category || "Custom",
+        category: mergedBudget.category || "Overall",
         limit: Number(mergedBudget.limit),
         spent: Number(mergedBudget.spent) || 0,
       });
 
-      const savedBudget = normalizeDatabaseBudget(
-        response.data.budget
-      );
-
+      const savedBudget = normalizeDatabaseBudget(response.data.budget);
       setBudgets((previous) =>
         previous.map((budget) =>
-          String(budget.id) === String(id)
-            ? savedBudget
-            : budget
+          String(budget.id) === String(id) ? savedBudget : budget
         )
       );
-
+      showToast("Budget updated successfully.", "success");
       return true;
     } catch (error) {
       console.error("Could not update budget:", error);
-
-      window.alert(
-        error.response?.data?.message ||
-          "Could not update budget. Check your backend."
+      showToast(
+        error.response?.data?.message || "Could not update budget.",
+        "error"
       );
-
       return false;
     }
   };
 
-  // DELETE BUDGET.
+  // DELETE BUDGET
   const deleteBudget = async (id) => {
-    if (syncState !== "synced") {
-      window.alert(
-        syncState === "loading"
-          ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed."
-      );
-      return false;
-    }
+    if (!ensureSynced()) return false;
 
     try {
       await API.delete(`/budgets/${id}`);
-
       setBudgets((previous) =>
-        previous.filter(
-          (budget) => String(budget.id) !== String(id)
-        )
+        previous.filter((budget) => String(budget.id) !== String(id))
       );
-
+      showToast("Budget deleted.", "success");
       return true;
     } catch (error) {
       console.error("Could not delete budget:", error);
-
-      window.alert(
-        error.response?.data?.message ||
-          "Could not delete budget."
+      showToast(
+        error.response?.data?.message || "Could not delete budget.",
+        "error"
       );
-
       return false;
     }
   };
 
-  // ADD GOAL.
+  // ADD GOAL
   const addGoal = async (goal) => {
-    if (syncState !== "synced") {
-      window.alert(
-        syncState === "loading"
-          ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed."
-      );
-      return null;
-    }
+    if (!ensureSynced()) return null;
 
     try {
       const response = await API.post("/goals", {
         name: goal.name,
+        category: goal.category || "Savings",
         target: Number(goal.target),
         saved: Number(goal.saved) || 0,
         deadline: goal.deadline || "",
         color: goal.color || "",
       });
 
-      const savedGoal = normalizeDatabaseGoal(
-        response.data.goal
-      );
-
-      setGoals((previous) => [
-        ...previous,
-        savedGoal,
-      ]);
-
+      const savedGoal = normalizeDatabaseGoal(response.data.goal);
+      setGoals((previous) => [...previous, savedGoal]);
+      showToast("Financial goal created.", "success");
       return savedGoal;
     } catch (error) {
       console.error("Could not add goal:", error);
-
-      window.alert(
-        error.response?.data?.message ||
-          "Could not save goal. Check your backend."
+      showToast(
+        error.response?.data?.message || "Could not save goal.",
+        "error"
       );
-
       return null;
     }
   };
 
-  // UPDATE GOAL.
+  // UPDATE GOAL
   const updateGoal = async (id, updatedGoal) => {
-    if (syncState !== "synced") {
-      window.alert(
-        syncState === "loading"
-          ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed."
-      );
-      return false;
-    }
+    if (!ensureSynced()) return false;
 
     try {
-      const currentGoal = goals.find(
-        (goal) => String(goal.id) === String(id)
-      );
-
+      const currentGoal = goals.find((goal) => String(goal.id) === String(id));
       if (!currentGoal) return false;
 
-      const mergedGoal = {
-        ...currentGoal,
-        ...updatedGoal,
-      };
+      const mergedGoal = { ...currentGoal, ...updatedGoal };
 
       const response = await API.put(`/goals/${id}`, {
         name: mergedGoal.name,
+        category: mergedGoal.category || "Savings",
         target: Number(mergedGoal.target),
         saved: Number(mergedGoal.saved) || 0,
         deadline: mergedGoal.deadline || "",
         color: mergedGoal.color || "",
       });
 
-      const savedGoal = normalizeDatabaseGoal(
-        response.data.goal
-      );
-
+      const savedGoal = normalizeDatabaseGoal(response.data.goal);
       setGoals((previous) =>
         previous.map((goal) =>
-          String(goal.id) === String(id)
-            ? savedGoal
-            : goal
+          String(goal.id) === String(id) ? savedGoal : goal
         )
       );
-
+      showToast("Goal updated successfully.", "success");
       return true;
     } catch (error) {
       console.error("Could not update goal:", error);
-
-      window.alert(
-        error.response?.data?.message ||
-          "Could not update goal. Check your backend."
+      showToast(
+        error.response?.data?.message || "Could not update goal.",
+        "error"
       );
-
       return false;
     }
   };
 
-  // DELETE GOAL.
+  // DELETE GOAL
   const deleteGoal = async (id) => {
-    if (syncState !== "synced") {
-      window.alert(
-        syncState === "loading"
-          ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed."
-      );
-      return false;
-    }
+    if (!ensureSynced()) return false;
 
     try {
       await API.delete(`/goals/${id}`);
-
       setGoals((previous) =>
-        previous.filter(
-          (goal) => String(goal.id) !== String(id)
-        )
+        previous.filter((goal) => String(goal.id) !== String(id))
       );
-
+      showToast("Goal deleted.", "success");
       return true;
     } catch (error) {
       console.error("Could not delete goal:", error);
-
-      window.alert(
-        error.response?.data?.message ||
-          "Could not delete goal."
+      showToast(
+        error.response?.data?.message || "Could not delete goal.",
+        "error"
       );
-
       return false;
     }
   };
 
-  // FINANCIAL TOTALS.
   const totalIncome = transactions
     .filter((item) => item.type === "income")
-    .reduce(
-      (total, item) => total + Number(item.amount || 0),
-      0
-    );
+    .reduce((total, item) => total + Number(item.amount || 0), 0);
 
   const totalExpenses = transactions
     .filter((item) => item.type === "expense")
-    .reduce(
-      (total, item) => total + Number(item.amount || 0),
-      0
-    );
+    .reduce((total, item) => total + Number(item.amount || 0), 0);
 
   const balance = totalIncome - totalExpenses;
 
@@ -769,7 +816,9 @@ export function FinanceProvider({ children }) {
     transactions,
     setTransactions,
     addTransaction,
+    updateTransaction,
     deleteTransaction,
+    bulkImportTransactions,
 
     budgets,
     setBudgets,
@@ -789,24 +838,51 @@ export function FinanceProvider({ children }) {
 
     currency,
     setCurrency,
+    theme,
+    setTheme,
+    lifestyleMode,
+    lifestyleConfig,
+    curatedProfile,
+    surveyCompleted,
+    setLifestyleMode,
+    submitSurvey,
+    preferences,
+    updatePreferencesState,
     formatCurrency,
     syncState,
+    showToast,
   };
 
   return (
     <FinanceContext.Provider value={value}>
       {children}
+      {toast && (
+        <div
+          className={`tek-toast tek-toast-${toast.type}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span>{toast.message}</span>
+          <button
+            type="button"
+            className="tek-toast-close"
+            aria-label="Dismiss notification"
+            onClick={() => setToast(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
     </FinanceContext.Provider>
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useFinance() {
   const context = useContext(FinanceContext);
 
   if (!context) {
-    throw new Error(
-      "useFinance must be used inside FinanceProvider"
-    );
+    throw new Error("useFinance must be used inside FinanceProvider");
   }
 
   return context;

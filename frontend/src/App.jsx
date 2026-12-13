@@ -6,27 +6,31 @@ import Transactions from "./pages/Transactions";
 import Budgets from "./pages/Budgets";
 import Analytics from "./pages/Analytics";
 import Goals from "./pages/Goals";
+import Splits from "./pages/Splits";
 import Settings from "./pages/Settings";
+import OnboardingSurvey from "./pages/OnboardingSurvey";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 
 import { FinanceProvider } from "./context/FinanceContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { Zap } from "lucide-react";
+import AiFinanceChatbot from "./components/AiFinanceChatbot";
 
 function ProtectedRoute() {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, user } = useAuth();
 
   if (loading) {
     return (
       <div className="auth-page">
         <div className="auth-card">
-          <div className="auth-logo">
-            <Zap size={32} />
+          <div className="auth-brand-header">
+            <span className="bento-brand-word auth-wordmark">
+              LifeLedger
+              <span className="bento-brand-underline" aria-hidden="true" />
+            </span>
           </div>
-          <h2>VERIFYING COMMANDER</h2>
-          <p className="auth-description">
-            Establishing secure connection...
+          <p className="auth-description" style={{ textAlign: "center", marginTop: 18 }}>
+            Restoring your session...
           </p>
         </div>
       </div>
@@ -38,8 +42,9 @@ function ProtectedRoute() {
   }
 
   return (
-    <FinanceProvider>
+    <FinanceProvider key={user?.id}>
       <Outlet />
+      <AiFinanceChatbot />
     </FinanceProvider>
   );
 }
@@ -80,7 +85,9 @@ function AppRoutes() {
         <Route path="/budgets" element={<Budgets />} />
         <Route path="/analytics" element={<Analytics />} />
         <Route path="/goals" element={<Goals />} />
+        <Route path="/splits" element={<Splits />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/onboarding" element={<OnboardingSurvey />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

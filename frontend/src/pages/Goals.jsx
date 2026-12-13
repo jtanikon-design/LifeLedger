@@ -1,15 +1,6 @@
-
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useMemo, useState } from "react";
 import {
-  LayoutDashboard,
-  Receipt,
-  Wallet,
   Target,
-  BarChart3,
-  Settings,
-  Bell,
-  Zap,
   Plus,
   Trash2,
   Pencil,
@@ -21,39 +12,55 @@ import {
 } from "lucide-react";
 
 import { useFinance } from "../context/FinanceContext";
-
-const goalColors = ["#56e6df", "#8b83ff", "#ffb86c", "#65db9b"];
+import AppShell from "../components/AppShell";
+import ConfirmModal from "../components/ConfirmModal";
 
 function Goals() {
-  const navigate = useNavigate();
-
   const {
     goals = [],
     addGoal,
     updateGoal,
     deleteGoal,
+    addTransaction,
     formatCurrency,
     currency,
+    lifestyleConfig,
   } = useFinance();
 
   const safeGoals = Array.isArray(goals) ? goals : [];
+  const goalColors = lifestyleConfig.chartColors;
+  const defaultGoalCategory = lifestyleConfig.goalCategories[0] || "Savings";
 
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const [showContributeModal, setShowContributeModal] = useState(false);
   const [contributingGoal, setContributingGoal] = useState(null);
   const [contributionAmount, setContributionAmount] = useState("");
+  const [recordContributionTx, setRecordContributionTx] = useState(false);
   const [contributionError, setContributionError] = useState("");
   const [isSubmittingContribution, setIsSubmittingContribution] = useState(false);
 
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
   const [form, setForm] = useState({
     name: "",
-    category: "Savings",
+    category: defaultGoalCategory,
     target: "",
     saved: "",
     deadline: "",
   });
+
+  const goalCategoryOptions = useMemo(() => {
+    const list = [...lifestyleConfig.goalCategories];
+    if (form.category && !list.includes(form.category)) {
+      list.unshift(form.category);
+    }
+    return list;
+  }, [lifestyleConfig.goalCategories, form.category]);
 
   const totalTarget = safeGoals.reduce(
     (sum, goal) => sum + (Number(goal.target) || 0),
@@ -66,7 +73,8 @@ function Goals() {
   );
 
   const completedGoals = safeGoals.filter(
-    (goal) => Number(goal.saved) >= Number(goal.target)
+    (goal) =>
+      Number(goal.target) > 0 && Number(goal.saved) >= Number(goal.target)
   ).length;
 
   const overallProgress = totalTarget
@@ -75,20 +83,21 @@ function Goals() {
 
   const openAddModal = () => {
     setEditingId(null);
-
+    setFormError("");
     setForm({
       name: "",
-      category: "Savings",
+      category: defaultGoalCategory,
       target: "",
-      saved: "",
+      saved: "0",
       deadline: "",
     });
-
     setShowModal(true);
   };
+
   const openContributeModal = (goal) => {
     setContributingGoal(goal);
     setContributionAmount("");
+    setRecordContributionTx(false);
     setContributionError("");
     setIsSubmittingContribution(false);
     setShowContributeModal(true);
@@ -110,7 +119,9 @@ function Goals() {
     }
 
     if (amount > remaining) {
-      setContributionError(`Contribution cannot exceed the remaining amount (${formatCurrency(remaining)}).`);
+      setContributionError(
+        `Contribution cannot exceed the remaining amount (${formatCurrency(remaining)}).`
+      );
       return;
     }
 
@@ -118,13 +129,33 @@ function Goals() {
 
     try {
       setIsSubmittingContribution(true);
-      await updateGoal(contributingGoal.id, { saved: newSavedAmount });
+      const ok = await updateGoal(contributingGoal.id, {
+        saved: newSavedAmount,
+      });
+      if (!ok) {
+        setContributionError(
+          "Failed to update goal contribution. Please try again."
+        );
+        return;
+      }
+      if (recordContributionTx) {
+        await addTransaction({
+          title: `Goal Contribution: ${contributingGoal.name}`,
+          amount,
+          type: "expense",
+          category: "Savings",
+          date: new Date().toISOString().slice(0, 10),
+        });
+      }
       setShowContributeModal(false);
       setContributingGoal(null);
       setContributionAmount("");
+      setRecordContributionTx(false);
       setContributionError("");
     } catch (err) {
-      setContributionError(err?.message || "Failed to update goal contribution. Please try again.");
+      setContributionError(
+        err?.message || "Failed to update goal contribution. Please try again."
+      );
     } finally {
       setIsSubmittingContribution(false);
     }
@@ -132,23 +163,23 @@ function Goals() {
 
   const openEditModal = (goal) => {
     setEditingId(goal.id);
-
+    setFormError("");
     setForm({
       name: goal.name || "",
-      category: goal.category || "Savings",
+      category: goal.category || defaultGoalCategory,
       target: String(goal.target ?? ""),
       saved: String(goal.saved ?? ""),
       deadline: goal.deadline || "",
     });
-
     setShowModal(true);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setFormError("");
 
     const target = Number(form.target);
-    const saved = Number(form.saved);
+    const saved = form.saved === "" ? 0 : Number(form.saved);
 
     if (
       !form.name.trim() ||
@@ -159,8 +190,8 @@ function Goals() {
       saved > target ||
       !form.deadline
     ) {
-      alert(
-        "Please enter valid goal details. Savings cannot exceed the target."
+      setFormError(
+        "Please enter valid goal details. Saved amount cannot exceed the target."
       );
       return;
     }
@@ -173,359 +204,255 @@ function Goals() {
       deadline: form.deadline,
     };
 
-    if (editingId !== null) {
-      updateGoal(editingId, goalData);
-    } else {
-      addGoal({
-        ...goalData,
-        color: goalColors[safeGoals.length % goalColors.length],
-      });
-    }
+    setSubmitting(true);
+    try {
+      const ok =
+        editingId !== null
+          ? await updateGoal(editingId, goalData)
+          : await addGoal({
+              ...goalData,
+              color: goalColors[safeGoals.length % goalColors.length],
+            });
 
-    setShowModal(false);
-    setEditingId(null);
+      if (ok) {
+        setShowModal(false);
+        setEditingId(null);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleDeleteGoal = (id) => {
-    if (window.confirm("Delete this financial goal?")) {
-      deleteGoal(id);
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return;
+
+    setDeleting(true);
+    try {
+      await deleteGoal(pendingDelete.id);
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
   return (
-    <div className="tek-dashboard tek-transactions tek-goals">
-      <aside className="tek-sidebar">
-        <div className="tek-brand">
-          <div className="tek-brand-icon">
-            <Zap size={24} />
-          </div>
-          <div>
-            <h2>LIFELEDGER</h2>
-            <span>TEK FINANCIAL SYSTEM</span>
-          </div>
+    <AppShell
+      activePage="Goals"
+      eyebrow={`${lifestyleConfig.label.toUpperCase()} SAVINGS TARGETS`}
+      title="Financial Goals"
+      subtitle="Define savings milestones, contribute over time, and celebrate completions."
+      pageClassName="tek-transactions tek-goals"
+      headerAction={
+        <button
+          className="tek-goal-add-button"
+          onClick={openAddModal}
+          type="button"
+        >
+          <Plus size={17} /> New Goal
+        </button>
+      }
+    >
+      <section className="tek-goals-overview">
+        <div className="tek-goal-overview-card">
+          <span className="tek-goal-overview-icon">
+            <Target size={19} />
+          </span>
+          <span className="tek-goal-overview-label">TOTAL GOAL TARGET</span>
+          <h3 className="ll-tabular">{formatCurrency(totalTarget)}</h3>
         </div>
 
-        <div className="tek-sidebar-label">COMMAND MENU</div>
+        <div className="tek-goal-overview-card">
+          <span className="tek-goal-overview-icon">
+            <TrendingUp size={19} />
+          </span>
+          <span className="tek-goal-overview-label">TOTAL SAVED</span>
+          <h3 className="ll-tabular">{formatCurrency(totalSaved)}</h3>
+        </div>
 
-        <nav className="tek-nav">
-          <button className="tek-nav-item" onClick={() => navigate("/")}>
-            <LayoutDashboard size={18} />
-            <span>Dashboard</span>
-          </button>
+        <div className="tek-goal-overview-card">
+          <span className="tek-goal-overview-icon">
+            <Flag size={19} />
+          </span>
+          <span className="tek-goal-overview-label">ACTIVE GOALS</span>
+          <h3 className="ll-tabular">{safeGoals.length}</h3>
+        </div>
 
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/transactions")}
-          >
-            <Receipt size={18} />
-            <span>Transactions</span>
-          </button>
+        <div className="tek-goal-overview-card">
+          <span className="tek-goal-overview-icon">
+            <ShieldCheck size={19} />
+          </span>
+          <span className="tek-goal-overview-label">COMPLETED GOALS</span>
+          <h3 className="ll-tabular">{completedGoals}</h3>
+        </div>
+      </section>
 
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/budgets")}
-          >
-            <Wallet size={18} />
-            <span>Budgets</span>
-          </button>
-
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/analytics")}
-          >
-            <BarChart3 size={18} />
-            <span>Analytics</span>
-          </button>
-
-          <button className="tek-nav-item active">
-            <Target size={18} />
-            <span>Goals</span>
-          </button>
-        </nav>
-
-        <div className="tek-sidebar-bottom">
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/settings")}
-          >
-            <Settings size={18} />
-            <span>Settings</span>
-          </button>
-
-          <div className="tek-system-status">
-            <span className="tek-status-dot" />
-            SYSTEM ONLINE
+      <section className="tek-goals-progress-panel">
+        <div className="tek-goals-progress-heading">
+          <div>
+            <span className="tek-section-eyebrow">OVERALL PROGRESS</span>
+            <h2>Combined savings progress</h2>
           </div>
 
-          <span className="tek-sidebar-version">
-            FINANCIAL DATABASE v1.0
+          <strong className="ll-tabular">{overallProgress.toFixed(1)}%</strong>
+        </div>
+
+        <div className="tek-goals-progress-track">
+          <div
+            className="tek-goals-progress-fill"
+            style={{ width: `${overallProgress}%` }}
+          />
+        </div>
+
+        <div className="tek-goals-progress-foot">
+          <span className="ll-tabular">{formatCurrency(totalSaved)} saved</span>
+          <span className="ll-tabular">
+            {formatCurrency(Math.max(totalTarget - totalSaved, 0))} remaining
           </span>
         </div>
-      </aside>
+      </section>
 
-      <main className="tek-main">
-        <header className="tek-header">
-          <div>
-            <div className="tek-header-eyebrow">
-              <Flag size={13} /> FINANCIAL GOAL MANAGEMENT
-            </div>
-            <h1>Goals Command Center</h1>
-          </div>
+      <section className="tek-goals-section-heading">
+        <div>
+          <span className="tek-section-eyebrow">MILESTONES</span>
+          <h2>Your savings goals</h2>
+        </div>
+      </section>
 
-          <div className="tek-header-right">
-            <span className="tek-live-indicator">LIVE DATABASE</span>
-
-            <button
-              className="tek-icon-button"
-              aria-label="Notifications"
-              type="button"
-            >
-              <Bell size={19} />
-            </button>
-
-            <div className="tek-user-avatar">S</div>
-          </div>
-        </header>
-
-        <section className="tek-transaction-intro">
-          <div>
-            <div className="tek-intro-tag">
-              <ShieldCheck size={14} /> RESOURCE PLANNING SYSTEM
-            </div>
-
-            <h2>
-              Mission <span>Objectives.</span>
-            </h2>
-
-            <p>
-              Define your financial missions. Track your progress.
-              Turn every target into an achievement.
-            </p>
-          </div>
-
-          <div className="tek-intro-icon">
-            <Target size={42} />
-          </div>
-        </section>
-
-        <section className="tek-goals-overview">
-          <div className="tek-goal-overview-card">
-            <span className="tek-goal-overview-icon">
-              <Target size={19} />
-            </span>
-            <span className="tek-goal-overview-label">
-              TOTAL GOAL TARGET
-            </span>
-            <h3>{formatCurrency(totalTarget)}</h3>
-          </div>
-
-          <div className="tek-goal-overview-card">
-            <span className="tek-goal-overview-icon">
-              <TrendingUp size={19} />
-            </span>
-            <span className="tek-goal-overview-label">
-              TOTAL SAVED
-            </span>
-            <h3>{formatCurrency(totalSaved)}</h3>
-          </div>
-
-          <div className="tek-goal-overview-card">
-            <span className="tek-goal-overview-icon">
-              <Flag size={19} />
-            </span>
-            <span className="tek-goal-overview-label">
-              ACTIVE MISSIONS
-            </span>
-            <h3>{safeGoals.length}</h3>
-          </div>
-
-          <div className="tek-goal-overview-card">
-            <span className="tek-goal-overview-icon">
-              <ShieldCheck size={19} />
-            </span>
-            <span className="tek-goal-overview-label">
-              COMPLETED MISSIONS
-            </span>
-            <h3>{completedGoals}</h3>
-          </div>
-        </section>
-
-        <section className="tek-goals-progress-panel">
-          <div className="tek-goals-progress-heading">
-            <div>
-              <span className="tek-section-eyebrow">
-                GLOBAL MISSION STATUS
-              </span>
-              <h2>Overall savings progress</h2>
-            </div>
-
-            <strong>{overallProgress.toFixed(1)}%</strong>
-          </div>
-
-          <div className="tek-goals-progress-track">
-            <div
-              className="tek-goals-progress-fill"
-              style={{ width: `${overallProgress}%` }}
-            />
-          </div>
-
-          <div className="tek-goals-progress-foot">
-            <span>{formatCurrency(totalSaved)} secured</span>
-            <span>
-              {formatCurrency(Math.max(totalTarget - totalSaved, 0))} remaining
-            </span>
-          </div>
-        </section>
-
-        <section className="tek-goals-section-heading">
-          <div>
-            <span className="tek-section-eyebrow">
-              MISSION INVENTORY / 001
-            </span>
-            <h2>Your financial objectives</h2>
-          </div>
+      {safeGoals.length === 0 ? (
+        <div className="tek-goals-empty">
+          <Target size={38} />
+          <h3>No active goals</h3>
+          <p>
+            Create your first {lifestyleConfig.label.toLowerCase()} savings goal
+            and track progress here.
+          </p>
 
           <button
             className="tek-goal-add-button"
             onClick={openAddModal}
             type="button"
           >
-            <Plus size={17} /> New Goal
+            <Plus size={17} /> Create Goal
           </button>
-        </section>
+        </div>
+      ) : (
+        <section className="tek-goals-grid">
+          {safeGoals.map((goal, index) => {
+            const target = Number(goal.target) || 0;
+            const saved = Number(goal.saved) || 0;
 
-        {safeGoals.length === 0 ? (
-          <div className="tek-goals-empty">
-            <Target size={38} />
-            <h3>No active missions</h3>
-            <p>
-              Create your first financial goal and start tracking progress.
-            </p>
+            const progress = target
+              ? Math.min((saved / target) * 100, 100)
+              : 0;
 
-            <button
-              className="tek-goal-add-button"
-              onClick={openAddModal}
-              type="button"
-            >
-              <Plus size={17} /> Create Goal
-            </button>
-          </div>
-        ) : (
-          <section className="tek-goals-grid">
-            {safeGoals.map((goal, index) => {
-              const target = Number(goal.target) || 0;
-              const saved = Number(goal.saved) || 0;
+            const remaining = Math.max(target - saved, 0);
+            const completed = target > 0 && saved >= target;
+            const color = goal.color || goalColors[index % goalColors.length];
 
-              const progress = target
-                ? Math.min((saved / target) * 100, 100)
-                : 0;
+            return (
+              <article className="tek-goal-card" key={goal.id}>
+                <div className="tek-goal-card-top">
+                  <div
+                    className="tek-goal-icon"
+                    style={{
+                      color,
+                      borderColor: `${color}55`,
+                    }}
+                  >
+                    <Target size={21} />
+                  </div>
 
-              const remaining = Math.max(target - saved, 0);
-              const completed = saved >= target;
-              const color =
-                goal.color || goalColors[index % goalColors.length];
-
-              return (
-                <article className="tek-goal-card" key={goal.id}>
-                  <div className="tek-goal-card-top">
-                    <div
-                      className="tek-goal-icon"
-                      style={{
-                        color,
-                        borderColor: `${color}55`,
-                      }}
+                  <div className="tek-goal-actions">
+                    <button
+                      aria-label="Edit goal"
+                      onClick={() => openEditModal(goal)}
+                      type="button"
                     >
-                      <Target size={21} />
-                    </div>
+                      <Pencil size={15} />
+                    </button>
 
-                    <div className="tek-goal-actions">
-                      <button
-                        aria-label="Edit goal"
-                        onClick={() => openEditModal(goal)}
-                        type="button"
-                      >
-                        <Pencil size={15} />
-                      </button>
+                    <button
+                      aria-label="Delete goal"
+                      onClick={() => setPendingDelete(goal)}
+                      type="button"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </div>
 
-                      <button
-                        aria-label="Delete goal"
-                        onClick={() => handleDeleteGoal(goal.id)}
-                        type="button"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
+                <span className="tek-goal-category">
+                  {goal.category || "Savings"}
+                </span>
+
+                <h3>{goal.name || "Unnamed Goal"}</h3>
+
+                <div className="tek-goal-amounts">
+                  <div>
+                    <span>AMOUNT SAVED</span>
+                    <strong className="ll-tabular">
+                      {formatCurrency(saved)}
+                    </strong>
                   </div>
 
-                  <span className="tek-goal-category">
-                    {goal.category || "Savings"}
+                  <div>
+                    <span>TARGET AMOUNT</span>
+                    <strong className="ll-tabular">
+                      {formatCurrency(target)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="tek-goal-progress-track">
+                  <div
+                    className="tek-goal-progress-fill"
+                    style={{
+                      width: `${progress}%`,
+                      background: color,
+                    }}
+                  />
+                </div>
+
+                <div className="tek-goal-progress-label">
+                  <strong className="ll-tabular">
+                    {progress.toFixed(1)}% COMPLETE
+                  </strong>
+                  <span className="ll-tabular">
+                    {formatCurrency(remaining)} LEFT
                   </span>
+                </div>
 
-                  <h3>{goal.name || "Unnamed Goal"}</h3>
+                <div className="tek-goal-deadline">
+                  <CalendarDays size={14} />
+                  <span>DEADLINE: {goal.deadline || "Not set"}</span>
 
-                  <div className="tek-goal-amounts">
-                    <div>
-                      <span>AMOUNT SAVED</span>
-                      <strong>{formatCurrency(saved)}</strong>
-                    </div>
-
-                    <div>
-                      <span>TARGET AMOUNT</span>
-                      <strong>{formatCurrency(target)}</strong>
-                    </div>
-                  </div>
-
-                  <div className="tek-goal-progress-track">
-                    <div
-                      className="tek-goal-progress-fill"
+                  {completed ? (
+                    <strong>COMPLETED</strong>
+                  ) : (
+                    <button
+                      type="button"
+                      className="tek-goal-add-button"
                       style={{
-                        width: `${progress}%`,
-                        background: color,
-                        boxShadow: `0 0 12px ${color}66`,
+                        padding: "6px 12px",
+                        fontSize: "10px",
+                        marginLeft: "auto",
                       }}
-                    />
-                  </div>
-
-                  <div className="tek-goal-progress-label">
-                    <strong>{progress.toFixed(1)}% COMPLETE</strong>
-                    <span>{formatCurrency(remaining)} LEFT</span>
-                  </div>
-
-                  <div className="tek-goal-deadline">
-                    <CalendarDays size={14} />
-                    <span>
-                      DEADLINE: {goal.deadline || "Not set"}
-                    </span>
-
-                    {completed ? (
-                      <strong>MISSION COMPLETE</strong>
-                    ) : (
-                      <button
-                        type="button"
-                        className="tek-goal-add-button"
-                        style={{ padding: "6px 12px", fontSize: "10px", marginLeft: "auto" }}
-                        onClick={() => openContributeModal(goal)}
-                      >
-                        <Plus size={13} /> Contribute
-                      </button>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </section>
-        )}
-
-        <footer className="tek-footer">
-          <span>LIFELEDGER FINANCIAL SYSTEM</span>
-          <span>TEK DATABASE • GOALS ONLINE</span>
-        </footer>
-      </main>
+                      onClick={() => openContributeModal(goal)}
+                    >
+                      <Plus size={13} /> Contribute
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
 
       {showModal && (
         <div
           className="tek-goal-modal-overlay"
-          onClick={() => setShowModal(false)}
+          onClick={() => !submitting && setShowModal(false)}
         >
           <form
             className="tek-goal-modal"
@@ -534,51 +461,46 @@ function Goals() {
           >
             <div className="tek-goal-modal-heading">
               <div>
-                <span className="tek-section-eyebrow">
-                  MISSION CONFIGURATION
-                </span>
+                <span className="tek-section-eyebrow">GOAL DETAILS</span>
                 <h2>
-                  {editingId !== null
-                    ? "Edit Financial Goal"
-                    : "Create New Goal"}
+                  {editingId !== null ? "Edit Financial Goal" : "Create New Goal"}
                 </h2>
               </div>
 
               <button
                 type="button"
                 className="tek-goal-close"
-                onClick={() => setShowModal(false)}
+                onClick={() => !submitting && setShowModal(false)}
                 aria-label="Close"
+                disabled={submitting}
               >
                 <X size={20} />
               </button>
             </div>
 
+            {formError && <p className="tek-form-error">{formError}</p>}
+
             <label>GOAL NAME</label>
             <input
               type="text"
-              placeholder="e.g. Buy a new laptop"
+              placeholder="e.g. Semester Tuition or Villa Resort Pool"
               value={form.name}
-              onChange={(e) =>
-                setForm({ ...form, name: e.target.value })
-              }
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              disabled={submitting}
               required
             />
 
-            <label>CATEGORY</label>
+            <label>CATEGORY ({lifestyleConfig.label.toUpperCase()})</label>
             <select
               value={form.category}
-              onChange={(e) =>
-                setForm({ ...form, category: e.target.value })
-              }
+              onChange={(e) => setForm({ ...form, category: e.target.value })}
+              disabled={submitting}
             >
-              <option>Savings</option>
-              <option>Security</option>
-              <option>Technology</option>
-              <option>Travel</option>
-              <option>Investment</option>
-              <option>Education</option>
-              <option>Other</option>
+              {goalCategoryOptions.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
             </select>
 
             <div className="tek-goal-form-row">
@@ -586,12 +508,12 @@ function Goals() {
                 <label>TARGET AMOUNT ({currency || "INR"})</label>
                 <input
                   type="number"
-                  min="1"
+                  min="0.01"
+                  step="any"
                   placeholder="100000"
                   value={form.target}
-                  onChange={(e) =>
-                    setForm({ ...form, target: e.target.value })
-                  }
+                  onChange={(e) => setForm({ ...form, target: e.target.value })}
+                  disabled={submitting}
                   required
                 />
               </div>
@@ -601,11 +523,11 @@ function Goals() {
                 <input
                   type="number"
                   min="0"
+                  step="any"
                   placeholder="25000"
                   value={form.saved}
-                  onChange={(e) =>
-                    setForm({ ...form, saved: e.target.value })
-                  }
+                  onChange={(e) => setForm({ ...form, saved: e.target.value })}
+                  disabled={submitting}
                   required
                 />
               </div>
@@ -615,25 +537,33 @@ function Goals() {
             <input
               type="date"
               value={form.deadline}
-              onChange={(e) =>
-                setForm({ ...form, deadline: e.target.value })
-              }
+              onChange={(e) => setForm({ ...form, deadline: e.target.value })}
+              disabled={submitting}
               required
             />
 
-            <button type="submit" className="tek-goal-submit">
+            <button
+              type="submit"
+              className="tek-goal-submit"
+              disabled={submitting}
+            >
               <Plus size={17} />
-              {editingId !== null
-                ? "Save Changes"
-                : "Initialize Mission"}
+              {submitting
+                ? "Saving..."
+                : editingId !== null
+                  ? "Save Changes"
+                  : "Create Goal"}
             </button>
           </form>
         </div>
       )}
+
       {showContributeModal && contributingGoal && (
         <div
           className="tek-goal-modal-overlay"
-          onClick={() => !isSubmittingContribution && setShowContributeModal(false)}
+          onClick={() =>
+            !isSubmittingContribution && setShowContributeModal(false)
+          }
         >
           <form
             className="tek-goal-modal"
@@ -642,16 +572,16 @@ function Goals() {
           >
             <div className="tek-goal-modal-heading">
               <div>
-                <span className="tek-section-eyebrow">
-                  QUICK CONTRIBUTION
-                </span>
+                <span className="tek-section-eyebrow">QUICK CONTRIBUTION</span>
                 <h2>Contribute to Goal</h2>
               </div>
 
               <button
                 type="button"
                 className="tek-goal-close"
-                onClick={() => !isSubmittingContribution && setShowContributeModal(false)}
+                onClick={() =>
+                  !isSubmittingContribution && setShowContributeModal(false)
+                }
                 aria-label="Close"
                 disabled={isSubmittingContribution}
               >
@@ -659,17 +589,32 @@ function Goals() {
               </button>
             </div>
 
-            <div style={{ marginBottom: "16px", color: "#91abad", fontSize: "12px", display: "flex", flexDirection: "column", gap: "6px" }}>
-              <div><strong style={{ color: "#e9ffff" }}>Goal:</strong> {contributingGoal.name}</div>
-              <div><strong style={{ color: "#e9ffff" }}>Current Saved:</strong> {formatCurrency(Number(contributingGoal.saved) || 0)}</div>
-              <div><strong style={{ color: "#e9ffff" }}>Target:</strong> {formatCurrency(Number(contributingGoal.target) || 0)}</div>
-              <div><strong style={{ color: "#e9ffff" }}>Remaining:</strong> {formatCurrency(Math.max((Number(contributingGoal.target) || 0) - (Number(contributingGoal.saved) || 0), 0))}</div>
+            <div className="ll-contribute-summary">
+              <div>
+                <strong>Goal:</strong> {contributingGoal.name}
+              </div>
+              <div>
+                <strong>Current Saved:</strong>{" "}
+                {formatCurrency(Number(contributingGoal.saved) || 0)}
+              </div>
+              <div>
+                <strong>Target:</strong>{" "}
+                {formatCurrency(Number(contributingGoal.target) || 0)}
+              </div>
+              <div>
+                <strong>Remaining:</strong>{" "}
+                {formatCurrency(
+                  Math.max(
+                    (Number(contributingGoal.target) || 0) -
+                      (Number(contributingGoal.saved) || 0),
+                    0
+                  )
+                )}
+              </div>
             </div>
 
             {contributionError && (
-              <div style={{ marginBottom: "16px", padding: "10px 12px", background: "rgba(255, 100, 100, 0.15)", border: "1px solid rgba(255, 100, 100, 0.4)", borderRadius: "8px", color: "#ff8b8b", fontSize: "11px" }}>
-                {contributionError}
-              </div>
+              <p className="tek-form-error">{contributionError}</p>
             )}
 
             <label>CONTRIBUTION AMOUNT ({currency || "INR"})</label>
@@ -684,15 +629,42 @@ function Goals() {
               required
             />
 
-            <button type="submit" className="tek-goal-submit" disabled={isSubmittingContribution} style={{ marginTop: "16px" }}>
+            <label className="bento-checkbox-row">
+              <input
+                type="checkbox"
+                checked={recordContributionTx}
+                onChange={(e) => setRecordContributionTx(e.target.checked)}
+                disabled={isSubmittingContribution}
+              />
+              <span>Also record as an expense transaction in ledger</span>
+            </label>
+
+            <button
+              type="submit"
+              className="tek-goal-submit"
+              disabled={isSubmittingContribution}
+              style={{ marginTop: "16px" }}
+            >
               <Plus size={17} />
-              {isSubmittingContribution ? "Processing..." : "Confirm Contribution"}
+              {isSubmittingContribution
+                ? "Processing..."
+                : "Confirm Contribution"}
             </button>
           </form>
         </div>
       )}
 
-    </div>
+      <ConfirmModal
+        open={Boolean(pendingDelete)}
+        title="Delete Goal"
+        message={`Permanently delete the "${pendingDelete?.name || "selected"}" financial goal?`}
+        confirmLabel="Delete Goal"
+        danger
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setPendingDelete(null)}
+      />
+    </AppShell>
   );
 }
 

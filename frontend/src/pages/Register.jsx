@@ -1,7 +1,6 @@
-
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { ShieldCheck, Mail, Lock, User, Zap } from "lucide-react";
+import { ArrowRight, Mail, Lock, User, Sparkles } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
 function Register() {
@@ -20,8 +19,8 @@ function Register() {
     setLoading(true);
 
     try {
-      await register(name, email, password);
-      navigate("/");
+      await register(name, email, password, "individual");
+      navigate("/onboarding");
     } catch (err) {
       setError(
         err.response?.data?.message || "Registration failed. Please try again."
@@ -34,25 +33,27 @@ function Register() {
   return (
     <div className="auth-page">
       <div className="auth-card">
-        <div className="auth-logo">
-          <Zap size={32} />
+        <div className="auth-brand-header">
+          <span className="bento-brand-word auth-wordmark">
+            LifeLedger
+            <span className="bento-brand-underline" aria-hidden="true" />
+          </span>
+          <p className="auth-subtitle">Adaptive personal &amp; group finance</p>
         </div>
-
-        <h1>LIFELEDGER</h1>
-        <p className="auth-subtitle">TEK COMMAND CENTER</p>
 
         <div className="auth-divider" />
 
-        <h2>Create Your Account</h2>
+        <h2>Create your account</h2>
         <p className="auth-description">
-          Initialize your personal financial command center.
+          Right after sign-up, a quick 20-second check will tailor your dashboard, categories, and tools automatically.
         </p>
 
         <form onSubmit={handleRegister}>
-          <label>Commander Name</label>
+          <label htmlFor="register-name">Full name</label>
           <div className="auth-input">
             <User size={18} />
             <input
+              id="register-name"
               type="text"
               placeholder="Enter your name"
               value={name}
@@ -61,24 +62,26 @@ function Register() {
             />
           </div>
 
-          <label>Email Address</label>
+          <label htmlFor="register-email">Email address</label>
           <div className="auth-input">
             <Mail size={18} />
             <input
+              id="register-email"
               type="email"
-              placeholder="Enter your email"
+              placeholder="you@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
             />
           </div>
 
-          <label>Password</label>
+          <label htmlFor="register-password">Password</label>
           <div className="auth-input">
             <Lock size={18} />
             <input
+              id="register-password"
               type="password"
-              placeholder="Minimum 8 characters"
+              placeholder="At least 8 characters"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               minLength={8}
@@ -89,13 +92,14 @@ function Register() {
           {error && <p className="auth-error">{error}</p>}
 
           <button type="submit" disabled={loading}>
-            <ShieldCheck size={18} />
-            {loading ? "CREATING ACCOUNT..." : "INITIALIZE ACCOUNT"}
+            <Sparkles size={16} />
+            {loading ? "Creating account..." : "Continue to Personalize"}
+            <ArrowRight size={17} />
           </button>
         </form>
 
         <p className="auth-footer">
-          Already registered? <Link to="/login">Sign in</Link>
+          Already have an account? <Link to="/login">Sign in</Link>
         </p>
       </div>
     </div>

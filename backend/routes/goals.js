@@ -41,7 +41,7 @@ function validDate(value) {
   );
 }
 
-function validGoal(name, target, saved, deadline, color) {
+function validGoal(name, target, saved, deadline, color, category = "Savings") {
   return (
     typeof name === "string" &&
     name.trim().length > 0 &&
@@ -54,7 +54,10 @@ function validGoal(name, target, saved, deadline, color) {
     saved >= 0 &&
     validDate(deadline) &&
     typeof color === "string" &&
-    color.length <= 50
+    color.length <= 50 &&
+    typeof category === "string" &&
+    category.trim().length > 0 &&
+    category.trim().length <= 50
   );
 }
 
@@ -86,13 +89,14 @@ router.post("/", (req, res) => {
   try {
     const {
       name,
+      category = "Savings",
       target,
       saved = 0,
       deadline = "",
       color = "",
     } = req.body || {};
 
-    if (!validGoal(name, target, saved, deadline, color)) {
+    if (!validGoal(name, target, saved, deadline, color, category)) {
       return res.status(400).json({
         success: false,
         message: "Please provide valid goal details.",
@@ -101,11 +105,12 @@ router.post("/", (req, res) => {
 
     const result = db.prepare(`
       INSERT INTO goals (
-        name, target, saved, deadline, color, user_id
+        name, category, target, saved, deadline, color, user_id
       )
-      VALUES (?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       name.trim(),
+      category.trim() || "Savings",
       target,
       saved,
       deadline,
@@ -153,6 +158,7 @@ router.put("/:id", (req, res) => {
 
     const {
       name,
+      category,
       target,
       saved,
       deadline,
@@ -160,6 +166,7 @@ router.put("/:id", (req, res) => {
     } = req.body || {};
 
     const updatedName = name ?? existingGoal.name;
+    const updatedCategory = category ?? existingGoal.category ?? "Savings";
     const updatedTarget = target ?? existingGoal.target;
     const updatedSaved = saved ?? existingGoal.saved;
     const updatedDeadline = deadline ?? existingGoal.deadline;
@@ -171,7 +178,8 @@ router.put("/:id", (req, res) => {
         updatedTarget,
         updatedSaved,
         updatedDeadline,
-        updatedColor
+        updatedColor,
+        updatedCategory
       )
     ) {
       return res.status(400).json({
@@ -182,10 +190,11 @@ router.put("/:id", (req, res) => {
 
     db.prepare(`
       UPDATE goals
-      SET name = ?, target = ?, saved = ?, deadline = ?, color = ?
+      SET name = ?, category = ?, target = ?, saved = ?, deadline = ?, color = ?
       WHERE id = ? AND user_id = ?
     `).run(
       updatedName.trim(),
+      updatedCategory.trim() || "Savings",
       updatedTarget,
       updatedSaved,
       updatedDeadline,

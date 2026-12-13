@@ -1,259 +1,116 @@
-
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Wallet, TrendingUp, TrendingDown, PiggyBank,
-  LayoutDashboard, Receipt, Target, BarChart3,
-  Settings, Bell, ArrowUpRight, MoreHorizontal,
-  Sparkles, Activity, ShieldCheck, Zap, Database,
+  ArrowUpRight,
+  TrendingUp,
+  Receipt,
+  Sparkles,
+  Target,
+  Plus,
+  Calculator,
 } from "lucide-react";
 
 import {
   ResponsiveContainer,
-  AreaChart,
-  Area,
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   Tooltip,
   CartesianGrid,
-  PieChart,
-  Pie,
   Cell,
-  LineChart,
-  Line,
 } from "recharts";
 
 import { useFinance } from "../context/FinanceContext";
 import API from "../services/api";
+import AppShell from "../components/AppShell";
+import WalletHero3D from "../components/WalletHero3D";
+import AffordabilitySimulatorModal from "../components/AffordabilitySimulatorModal";
+import {
+  FinancialHealthGauge,
+  LifestyleFocusPanel,
+} from "../components/LifestyleDashboardWidgets";
+import {
+  getBudgetSpentForCurrentMonth,
+  parseTransactionDate,
+} from "../utils/budgetCategories";
 
-const currentMonth = new Intl.DateTimeFormat("en-IN", {
-  month: "long",
-  year: "numeric",
-}).format(new Date());
-
-const navItems = [
-  { name: "Overview", icon: LayoutDashboard, path: "/" },
-  { name: "Transactions", icon: Receipt, path: "/transactions" },
-  { name: "Budgets", icon: Wallet, path: "/budgets" },
-  { name: "Analytics", icon: BarChart3, path: "/analytics" },
-  { name: "Goals", icon: Target, path: "/goals" },
-  { name: "Settings", icon: Settings, path: "/settings" },
+const BENTO_BAR_COLORS = [
+  "#ff5226",
+  "#facc15",
+  "#10d990",
+  "#9b6dff",
+  "#38bdf8",
+  "#fb7185",
 ];
 
-const categoryColors = [
-  "#65E8B5",
-  "#55CFE8",
-  "#E8BD72",
-  "#8B9DFF",
-  "#D68BFF",
-  "#FF8F8F",
-  "#A5D6A7",
-];
+const cashFlowRangeOptions = [7, 14, 30];
 
-const categoryAliases = {
-  "food & dining": ["food", "dining", "groceries", "restaurant"],
-  transportation: ["transport", "transportation", "travel", "fuel", "commute"],
-  shopping: ["online shopping"],
-  "home & utilities": ["bills", "utilities", "electricity", "internet", "rent", "home"],
-  "health & fitness": ["health", "fitness", "medical", "wellness"],
-  entertainment: ["movies", "movie", "games"],
-};
+function formatDateGroupLabel(dateStr) {
+  const parsed = parseTransactionDate(dateStr);
+  if (!parsed) return "Recent";
 
-function parseTransactionDate(value) {
-  if (!value) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const target = new Date(parsed);
+  target.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((today - target) / (1000 * 60 * 60 * 24));
 
-  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
 
-  const date = match
-    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    : new Date(value);
-
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function useScrollReveal() {
-  useEffect(() => {
-    const elements = document.querySelectorAll(".scroll-reveal");
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          entry.target.classList.toggle(
-            "is-visible",
-            entry.isIntersecting
-          );
-        });
-      },
-      { threshold: 0.08 }
-    );
-
-    elements.forEach((element) => observer.observe(element));
-
-    return () => observer.disconnect();
-  }, []);
-}
-
-function StatCard({ item, formatCurrency }) {
-  const Icon = item.icon;
-
-  const change = item.change;
-  const hasComparison = item.change !== undefined;
-  const hasPreviousData = hasComparison && change !== null;
-  const isIncome = item.color === "income";
-
-  const isPositive = isIncome
-    ? change >= 0
-    : change <= 0;
-
-  return (
-    <article className={`tek-stat-card ${item.color} scroll-reveal`}>
-      <div className="tek-stat-top">
-        <div className="tek-stat-icon">
-          <Icon size={19} />
-        </div>
-
-        {hasComparison && (
-          <span className="tek-stat-change">
-            {hasPreviousData
-              ? `${change > 0 ? "+" : ""}${change.toFixed(1)}%`
-              : "NO PREVIOUS DATA"}
-          </span>
-        )}
-      </div>
-
-      <span className="tek-stat-label">{item.title}</span>
-
-      <h2>{formatCurrency(item.amount)}</h2>
-
-      <span className="tek-stat-foot">
-        <Activity size={12} />
-        {!hasComparison
-          ? "RESOURCE MONITORING ACTIVE"
-          : hasPreviousData
-            ? `${isPositive ? "IMPROVED" : "NEEDS ATTENTION"} VS LAST MONTH`
-            : "AWAITING PREVIOUS MONTH DATA"}
-      </span>
-    </article>
-  );
-}
-
-function TransactionRow({ item, formatCurrency }) {
-  const isIncome = String(item.type || "").toLowerCase() === "income";
-  const Icon = isIncome ? TrendingUp : Receipt;
-  const date = parseTransactionDate(item.date);
-
-  const formattedDate = date
-    ? date.toLocaleDateString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      })
-    : "Date unavailable";
-
-  return (
-    <div className="tek-transaction-row">
-      <div className={`tek-transaction-icon ${isIncome ? "income" : "expense"}`}>
-        <Icon size={18} />
-      </div>
-
-      <div className="tek-transaction-info">
-        <strong>{item.title || item.name || "Untitled transaction"}</strong>
-        <span>{item.category || "Uncategorized"}</span>
-      </div>
-
-      <div className="tek-transaction-date">
-        {formattedDate}
-      </div>
-
-      <strong className={`tek-transaction-amount ${isIncome ? "income" : "expense"}`}>
-        {isIncome ? "+" : "-"}
-        {formatCurrency(item.amount)}
-      </strong>
-    </div>
-  );
+  return parsed.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 function Dashboard() {
   const navigate = useNavigate();
 
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [financialHealthHistory, setFinancialHealthHistory] = useState([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
-
-  useScrollReveal();
+  const [cashFlowDays, setCashFlowDays] = useState(7);
+  const [simOpen, setSimOpen] = useState(false);
+  const lastSavedScoreRef = useRef("");
 
   const {
-    transactions = [],
-    budgets = [],
+    transactions,
+    budgets,
+    goals,
     balance = 0,
     formatCurrency,
+    lifestyleMode,
+    lifestyleConfig,
+    curatedProfile,
   } = useFinance();
 
-  const safeTransactions = Array.isArray(transactions)
-    ? transactions
-    : [];
+  const safeTransactions = useMemo(
+    () => (Array.isArray(transactions) ? transactions : []),
+    [transactions]
+  );
 
-  const safeBudgets = Array.isArray(budgets)
-    ? budgets
-    : [];
+  const safeBudgets = useMemo(
+    () => (Array.isArray(budgets) ? budgets : []),
+    [budgets]
+  );
 
-  // SMART BUDGET ALERT CALCULATIONS
+  const safeGoals = useMemo(
+    () => (Array.isArray(goals) ? goals : []),
+    [goals]
+  );
+
+  // BUDGET CALCULATIONS
   const budgetAlerts = useMemo(() => {
     return safeBudgets.map((budget) => {
-      const budgetCategory = String(
-        budget.category || "Overall"
-      ).toLowerCase().trim();
-
-      const now = new Date();
-
-      const isOverall =
-        budgetCategory === "overall" ||
-        budgetCategory === "custom";
-
-      const spent = safeTransactions
-        .filter((transaction) => {
-          const date = parseTransactionDate(transaction.date);
-
-          const transactionCategory = String(
-            transaction.category || ""
-          ).toLowerCase().trim();
-
-          const isCurrentMonth =
-            date &&
-            date.getFullYear() === now.getFullYear() &&
-            date.getMonth() === now.getMonth();
-
-          const matchesCategory =
-            budgetCategory === transactionCategory ||
-            (categoryAliases[budgetCategory] || []).includes(
-              transactionCategory
-            );
-
-          return (
-            String(transaction.type || "").toLowerCase() === "expense" &&
-            isCurrentMonth &&
-            (isOverall || matchesCategory)
-          );
-        })
-        .reduce(
-          (total, transaction) =>
-            total + (Number(transaction.amount) || 0),
-          0
-        );
-
+      const spent = getBudgetSpentForCurrentMonth(budget, safeTransactions);
       const limit = Number(budget.limit) || 0;
-
-      const percentage = limit > 0
-        ? (spent / limit) * 100
-        : 0;
+      const percentage = limit > 0 ? (spent / limit) * 100 : 0;
 
       let status = "safe";
-
-      if (percentage > 100) {
-        status = "danger";
-      } else if (percentage >= 80) {
-        status = "warning";
-      }
+      if (percentage > 100) status = "danger";
+      else if (percentage >= 80) status = "warning";
 
       return {
         id: budget.id,
@@ -267,11 +124,7 @@ function Dashboard() {
     });
   }, [safeBudgets, safeTransactions]);
 
-  const activeBudgetAlerts = budgetAlerts.filter(
-    (budget) => budget.status !== "safe"
-  );
-
-  // DASHBOARD CALCULATIONS
+  // CORE DASHBOARD METRICS
   const dashboardData = useMemo(() => {
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -279,7 +132,6 @@ function Dashboard() {
 
     const monthlyTransactions = safeTransactions.filter((transaction) => {
       const date = parseTransactionDate(transaction.date);
-
       return (
         date &&
         date.getFullYear() === currentYear &&
@@ -288,184 +140,98 @@ function Dashboard() {
     });
 
     const monthlyIncome = monthlyTransactions
-      .filter((transaction) =>
-        String(transaction.type || "").toLowerCase() === "income"
-      )
-      .reduce(
-        (total, transaction) =>
-          total + (Number(transaction.amount) || 0),
-        0
-      );
+      .filter((t) => String(t.type || "").toLowerCase() === "income")
+      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
     const monthlyExpenses = monthlyTransactions
-      .filter((transaction) =>
-        String(transaction.type || "").toLowerCase() === "expense"
-      )
-      .reduce(
-        (total, transaction) =>
-          total + (Number(transaction.amount) || 0),
-        0
-      );
+      .filter((t) => String(t.type || "").toLowerCase() === "expense")
+      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
-    // PREVIOUS MONTH COMPARISON
-    const previousMonthDate = new Date(
-      currentYear,
-      currentMonthIndex - 1,
-      1
-    );
-
-    const previousMonthTransactions = safeTransactions.filter((transaction) => {
-      const date = parseTransactionDate(transaction.date);
-
-      return (
-        date &&
-        date.getFullYear() === previousMonthDate.getFullYear() &&
-        date.getMonth() === previousMonthDate.getMonth()
-      );
-    });
-
-    const previousMonthIncome = previousMonthTransactions
-      .filter((transaction) =>
-        String(transaction.type || "").toLowerCase() === "income"
-      )
-      .reduce(
-        (total, transaction) =>
-          total + (Number(transaction.amount) || 0),
-        0
-      );
-
-    const previousMonthExpenses = previousMonthTransactions
-      .filter((transaction) =>
-        String(transaction.type || "").toLowerCase() === "expense"
-      )
-      .reduce(
-        (total, transaction) =>
-          total + (Number(transaction.amount) || 0),
-        0
-      );
-
-    const calculatePercentageChange = (current, previous) => {
-      if (previous === 0) return null;
-      return ((current - previous) / previous) * 100;
-    };
-
-    const incomeChange = calculatePercentageChange(
-      monthlyIncome,
-      previousMonthIncome
-    );
-
-    const expenseChange = calculatePercentageChange(
-      monthlyExpenses,
-      previousMonthExpenses
-    );
-
-    // LAST SEVEN DAYS CASH FLOW
-    const weeklyCashFlow = [];
-
-    for (let i = 6; i >= 0; i--) {
-      const day = new Date(
-        currentYear,
-        currentMonthIndex,
-        now.getDate() - i
-      );
-
-      const dayTransactions = safeTransactions.filter((transaction) => {
-        const date = parseTransactionDate(transaction.date);
-
+    // Cash flow spline series
+    const cashFlowSeries = [];
+    for (let i = cashFlowDays - 1; i >= 0; i--) {
+      const day = new Date(currentYear, currentMonthIndex, now.getDate() - i);
+      const dayTx = safeTransactions.filter((t) => {
+        const d = parseTransactionDate(t.date);
         return (
-          date &&
-          date.getFullYear() === day.getFullYear() &&
-          date.getMonth() === day.getMonth() &&
-          date.getDate() === day.getDate()
+          d &&
+          d.getFullYear() === day.getFullYear() &&
+          d.getMonth() === day.getMonth() &&
+          d.getDate() === day.getDate()
         );
       });
 
-      const income = dayTransactions
-        .filter((transaction) =>
-          String(transaction.type || "").toLowerCase() === "income"
-        )
-        .reduce(
-          (total, transaction) =>
-            total + (Number(transaction.amount) || 0),
-          0
-        );
+      const income = dayTx
+        .filter((t) => String(t.type || "").toLowerCase() === "income")
+        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+      const expense = dayTx
+        .filter((t) => String(t.type || "").toLowerCase() === "expense")
+        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
 
-      const expense = dayTransactions
-        .filter((transaction) =>
-          String(transaction.type || "").toLowerCase() === "expense"
-        )
-        .reduce(
-          (total, transaction) =>
-            total + (Number(transaction.amount) || 0),
-          0
-        );
-
-      weeklyCashFlow.push({
-        day: day.toLocaleDateString("en-IN", {
-          weekday: "short",
-        }),
+      cashFlowSeries.push({
+        day:
+          cashFlowDays === 7
+            ? day.toLocaleDateString("en-IN", { weekday: "short" })
+            : day.toLocaleDateString("en-IN", { day: "2-digit", month: "short" }),
         income,
         expense,
       });
     }
 
-    // MONTHLY SPENDING BY CATEGORY
+    // Spending breakdown by category (for colorful bar chart)
     const categoryTotals = {};
-
-    monthlyTransactions.forEach((transaction) => {
-      if (String(transaction.type || "").toLowerCase() !== "expense") {
-        return;
-      }
-
-      const category = transaction.category || "Uncategorized";
-
-      categoryTotals[category] =
-        (categoryTotals[category] || 0) +
-        (Number(transaction.amount) || 0);
+    monthlyTransactions.forEach((t) => {
+      if (String(t.type || "").toLowerCase() !== "expense") return;
+      const cat = t.category || "Other";
+      categoryTotals[cat] = (categoryTotals[cat] || 0) + (Number(t.amount) || 0);
     });
 
     const spending = Object.entries(categoryTotals)
-      .map(([name, value], index) => ({
-        name,
+      .map(([name, value], idx) => ({
+        name: name.length > 10 ? `${name.slice(0, 9)}…` : name,
+        fullName: name,
         value,
-        color: categoryColors[index % categoryColors.length],
+        color: BENTO_BAR_COLORS[idx % BENTO_BAR_COLORS.length],
       }))
       .sort((a, b) => b.value - a.value);
 
-    // TEK FINANCIAL HEALTH INTELLIGENCE
+    // Fallback 6-month bar series if no monthly expense categories yet
+    const barChartData =
+      spending.length > 0
+        ? spending.slice(0, 5)
+        : [
+            { name: "Food", fullName: "Food", value: 0, color: BENTO_BAR_COLORS[0] },
+            { name: "Bills", fullName: "Bills", value: 0, color: BENTO_BAR_COLORS[1] },
+            { name: "Travel", fullName: "Travel", value: 0, color: BENTO_BAR_COLORS[2] },
+            { name: "Shop", fullName: "Shopping", value: 0, color: BENTO_BAR_COLORS[3] },
+          ];
+
+    // Financial Health Score
     const netCashFlow = monthlyIncome - monthlyExpenses;
+    const savingsRate =
+      monthlyIncome > 0 ? (netCashFlow / monthlyIncome) * 100 : null;
 
-    const savingsRate = monthlyIncome > 0
-      ? (netCashFlow / monthlyIncome) * 100
-      : null;
-
-    let financialInsight = "";
-
+    let financialInsight;
     if (monthlyIncome === 0 && monthlyExpenses === 0) {
-      financialInsight = "Add transactions to activate financial health analysis.";
+      financialInsight =
+        "Add your first income or expense to unlock live cash-flow insights and your monthly health score.";
     } else if (monthlyIncome === 0) {
-      financialInsight = "You have expenses but no recorded income this month. Review your cash flow.";
+      financialInsight =
+        "You have expenses recorded this month without any income yet. Log your income to calculate your savings rate.";
     } else if (netCashFlow < 0) {
-      financialInsight = "Your expenses exceed your income. Consider reducing non-essential spending.";
+      financialInsight =
+        "Your monthly expenses are currently above your income. Review your top spending categories to rebalance.";
     } else if (savingsRate < 20) {
-      financialInsight = "Your savings rate is below 20%. Look for opportunities to reduce spending.";
+      financialInsight =
+        "You're saving under 20% this month. Trimming one non-essential category can boost your monthly cushion.";
     } else if (savingsRate < 40) {
-      financialInsight = "Good progress! You're saving a healthy portion of your monthly income.";
+      financialInsight =
+        "Solid pace — you're setting aside a healthy share of your income this month.";
     } else {
-      financialInsight = "Excellent financial discipline! You're maintaining a strong savings rate.";
+      financialInsight =
+        "Excellent discipline — you're saving over 40% of your monthly income.";
     }
 
-    // SPENDING INTELLIGENCE
-    const topSpendingCategory = spending[0] || null;
-
-    const topCategoryPercentage =
-      topSpendingCategory && monthlyExpenses > 0
-        ? (topSpendingCategory.value / monthlyExpenses) * 100
-        : 0;
-
-    const topThreeCategories = spending.slice(0, 3);
-
-    // TEK FINANCIAL HEALTH SCORE
     const savingsScore =
       savingsRate === null
         ? 0
@@ -481,37 +247,21 @@ function Dashboard() {
                   ? 10
                   : 0;
 
-    const cashFlowScore =
-      monthlyIncome <= 0
-        ? 0
-        : netCashFlow >= 0
-          ? 25
-          : 0;
+    const cashFlowScore = monthlyIncome <= 0 ? 0 : netCashFlow >= 0 ? 25 : 0;
 
-    const scoredBudgets = budgetAlerts.filter(
-      (budget) => budget.limit > 0
-    );
-
+    const scoredBudgets = budgetAlerts.filter((b) => b.limit > 0);
     const budgetScore =
       scoredBudgets.length === 0
         ? 0
         : Math.round(
-            scoredBudgets.reduce((total, budget) => {
-              const percentage = budget.percentage;
-
-              let score;
-
-              if (percentage <= 80) {
-                score = 25;
-              } else if (percentage <= 100) {
-                score = 25 - ((percentage - 80) / 20) * 10;
-              } else if (percentage <= 120) {
-                score = 15 - ((percentage - 100) / 20) * 15;
-              } else {
-                score = 0;
-              }
-
-              return total + score;
+            scoredBudgets.reduce((total, b) => {
+              const p = b.percentage;
+              let s;
+              if (p <= 80) s = 25;
+              else if (p <= 100) s = 25 - ((p - 80) / 20) * 10;
+              else if (p <= 120) s = 15 - ((p - 100) / 20) * 15;
+              else s = 0;
+              return total + s;
             }, 0) / scoredBudgets.length
           );
 
@@ -530,48 +280,51 @@ function Dashboard() {
       monthlyIncome > 0 && monthlyTransactions.length > 0;
 
     const financialHealthScore = hasFinancialData
-      ? savingsScore +
-        cashFlowScore +
-        budgetScore +
-        spendingDisciplineScore
+      ? savingsScore + cashFlowScore + budgetScore + spendingDisciplineScore
       : null;
 
     const financialHealthStatus =
       financialHealthScore === null
-        ? "Insufficient Data"
+        ? "Add income & expenses"
         : financialHealthScore >= 80
-          ? "Excellent"
+          ? "Excellent health"
           : financialHealthScore >= 60
-            ? "Good"
+            ? "Good standing"
             : financialHealthScore >= 40
-              ? "Fair"
-              : "Needs Attention";
+              ? "Fair balance"
+              : "Needs attention";
 
-    // RECENT TRANSACTIONS
-    const recentTransactions = [...safeTransactions]
+    // Recent transactions grouped by date (for screenshot-style grouped cards)
+    const recentSorted = [...safeTransactions]
       .sort((a, b) => {
-        const dateA = parseTransactionDate(a.date)?.getTime() || 0;
-        const dateB = parseTransactionDate(b.date)?.getTime() || 0;
-
-        return dateB - dateA;
+        const dA = parseTransactionDate(a.date)?.getTime() || 0;
+        const dB = parseTransactionDate(b.date)?.getTime() || 0;
+        return dB - dA;
       })
-      .slice(0, 5);
+      .slice(0, 6);
+
+    const groupedTransactions = [];
+    recentSorted.forEach((tx) => {
+      const label = formatDateGroupLabel(tx.date);
+      let group = groupedTransactions.find((g) => g.label === label);
+      if (!group) {
+        group = { label, items: [] };
+        groupedTransactions.push(group);
+      }
+      group.items.push(tx);
+    });
+
+    const topSpendingCategory = spending[0] || null;
 
     return {
       monthlyIncome,
       monthlyExpenses,
-      previousMonthIncome,
-      previousMonthExpenses,
-      incomeChange,
-      expenseChange,
-      weeklyCashFlow,
-      spending,
-      topSpendingCategory,
-      topCategoryPercentage,
-      topThreeCategories,
-      recentTransactions,
       netCashFlow,
       savingsRate,
+      cashFlowSeries,
+      spending,
+      barChartData,
+      topSpendingCategory,
       financialInsight,
       financialHealthScore,
       financialHealthStatus,
@@ -579,54 +332,20 @@ function Dashboard() {
       cashFlowScore,
       budgetScore,
       spendingDisciplineScore,
+      groupedTransactions,
+      recentCount: recentSorted.length,
     };
-  }, [safeTransactions, budgetAlerts]);
+  }, [safeTransactions, budgetAlerts, cashFlowDays]);
 
-  // LOAD TEK FINANCIAL HEALTH HISTORY
+  // Persist monthly financial health snapshot when changed
   useEffect(() => {
-    let isMounted = true;
-
-    const loadFinancialHealthHistory = async () => {
-      try {
-        const response = await API.get("/financial-health");
-
-        if (isMounted && response.data.success) {
-          setFinancialHealthHistory(
-            Array.isArray(response.data.history)
-              ? response.data.history
-              : []
-          );
-        }
-      } catch (error) {
-        console.error(
-          "Unable to load financial health history:",
-          error
-        );
-      } finally {
-        if (isMounted) {
-          setHistoryLoading(false);
-        }
-      }
-    };
-
-    loadFinancialHealthHistory();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // SAVE MONTHLY TEK FINANCIAL HEALTH SCORE
-  useEffect(() => {
-    if (dashboardData.financialHealthScore === null) {
-      return;
-    }
+    if (dashboardData.financialHealthScore === null) return;
 
     const now = new Date();
-
-    const month = `${now.getFullYear()}-${String(
-      now.getMonth() + 1
-    ).padStart(2, "0")}`;
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}`;
 
     const scoreData = {
       month,
@@ -640,1104 +359,479 @@ function Dashboard() {
       savingsRate: dashboardData.savingsRate,
     };
 
-    let isMounted = true;
+    const sig = JSON.stringify(scoreData);
+    if (lastSavedScoreRef.current === sig) return;
+    lastSavedScoreRef.current = sig;
 
-    API.post("/financial-health", scoreData)
-      .then((response) => {
-        if (isMounted && response.data.record) {
-          setFinancialHealthHistory((previous) => {
-            const updated = previous.filter(
-              (item) => item.month !== response.data.record.month
-            );
+    API.post("/financial-health", scoreData).catch((err) => {
+      lastSavedScoreRef.current = "";
+      console.error("Unable to save financial health score:", err);
+    });
+  }, [
+    dashboardData.financialHealthScore,
+    dashboardData.savingsScore,
+    dashboardData.cashFlowScore,
+    dashboardData.budgetScore,
+    dashboardData.spendingDisciplineScore,
+    dashboardData.monthlyIncome,
+    dashboardData.monthlyExpenses,
+    dashboardData.savingsRate,
+  ]);
 
-            return [response.data.record, ...updated].sort(
-              (a, b) => b.month.localeCompare(a.month)
-            );
-          });
-        }
-      })
-      .catch((error) => {
-        console.error("Unable to save financial health score:", error);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [dashboardData]);
-
-  // PREPARE TEK SCORE HISTORY FOR CHART
-  const historyChartData = useMemo(() => {
-    return [...financialHealthHistory]
-      .reverse()
-      .map((item) => ({
-        month: new Date(
-          Number(item.month.slice(0, 4)),
-          Number(item.month.slice(5, 7)) - 1,
-          1
-        ).toLocaleDateString("en-IN", {
-          month: "short",
-          year: "2-digit",
-        }),
-        score: item.score,
-      }));
-  }, [financialHealthHistory]);
-
-  // RESOURCE MONITOR CARDS
-  const stats = [
-    {
-      title: "Monthly Income",
-      amount: dashboardData.monthlyIncome,
-      change: dashboardData.incomeChange,
-      icon: TrendingUp,
-      color: "income",
-    },
-    {
-      title: "Monthly Expenses",
-      amount: dashboardData.monthlyExpenses,
-      change: dashboardData.expenseChange,
-      icon: TrendingDown,
-      color: "expense",
-    },
-    {
-      title: "Total Savings",
-      amount: balance,
-      icon: PiggyBank,
-      color: "savings",
-    },
-  ];
-
-  const handleNavigation = (item) => {
-    if (item.path) navigate(item.path);
-  };
+  const topGoal = safeGoals[0] || null;
+  const topGoalPct =
+    topGoal && Number(topGoal.target) > 0
+      ? Math.min(100, (Number(topGoal.saved) / Number(topGoal.target)) * 100)
+      : 0;
 
   return (
-    <div className="fintech-app tek-dashboard">
-      <aside className="premium-sidebar tek-sidebar">
-        <div className="premium-brand">
-          <div className="brand-symbol">
-            <Wallet size={21} />
-          </div>
+    <AppShell activePage="Overview" hidePageHeader>
+      <div className="bento-dashboard-grid">
+        {/* TOP + MIDDLE SECTION: LEFT STACK (Balance Hero + Dual Overview) & RIGHT STACK (Recent Transactions) */}
+        <div className="bento-upper-grid">
+          <div className="bento-left-stack">
+            {/* 1. TOTAL BALANCE HERO CARD */}
+            <section className="bento-card bento-hero-card bento-3d-card bento-stagger-1">
+              <div className="bento-hero-copy">
+                <span className="bento-card-label">
+                  {curatedProfile?.heroTitle || lifestyleConfig.dashboardHeroTitle}
+                </span>
 
-          <span>
-            LifeLedger<span className="brand-dot">.</span>
-          </span>
-        </div>
-
-        <div className="tek-system-status">
-          <span className="tek-status-light" />
-          TEK SYSTEM ONLINE
-        </div>
-
-        <div className="nav-section-label">
-          COMMAND CENTER
-        </div>
-
-        <nav className="premium-nav" aria-label="Main navigation">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = item.name === "Overview";
-
-            return (
-              <button
-                key={item.name}
-                type="button"
-                className={`premium-nav-item ${isActive ? "selected" : ""}`}
-                onClick={() => handleNavigation(item)}
-                aria-current={isActive ? "page" : undefined}
-              >
-                <Icon size={19} />
-                <span>{item.name}</span>
-                {isActive && <span className="tek-nav-indicator" />}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="sidebar-upgrade tek-intelligence">
-          <div className="tek-card-icon">
-            <Sparkles size={20} />
-          </div>
-
-          <h4>TEK Intelligence</h4>
-
-          <p>
-            Discover patterns, monitor resources and make
-            smarter financial decisions.
-          </p>
-
-          <button
-            type="button"
-            onClick={() => navigate("/transactions")}
-          >
-            Access inventory ↗
-          </button>
-        </div>
-
-        <div className="sidebar-profile">
-          <div className="profile-avatar">L</div>
-
-          <div>
-            <strong>My Account</strong>
-            <span>Personal workspace</span>
-          </div>
-
-          <MoreHorizontal size={20} />
-        </div>
-      </aside>
-
-      <main className="premium-main tek-main">
-        <header className="premium-header tek-header">
-          <div>
-            <span className="header-eyebrow">
-              SURVIVOR FINANCIAL SYSTEM
-            </span>
-
-            <h1>Command Center</h1>
-          </div>
-
-          {/* TEK NOTIFICATION CENTER */}
-          <div
-            className="header-actions"
-            style={{
-              position: "relative",
-              overflow: "visible",
-              zIndex: 1000,
-            }}
-          >
-            <button
-              className="icon-button"
-              aria-label="Notifications"
-              aria-expanded={notificationsOpen}
-              type="button"
-              onClick={() => setNotificationsOpen((previous) => !previous)}
-              style={{ position: "relative" }}
-            >
-              <Bell size={19} />
-
-              {activeBudgetAlerts.length > 0 && (
-                <span className="notification-dot" />
-              )}
-            </button>
-
-            {notificationsOpen && (
-              <div
-                style={{
-                  position: "absolute",
-                  top: "55px",
-                  right: "0",
-                  width: "340px",
-                  maxWidth: "calc(100vw - 40px)",
-                  padding: "18px",
-                  borderRadius: "12px",
-                  background: "#102126",
-                  border: "1px solid rgba(0, 217, 255, 0.3)",
-                  boxShadow: "0 12px 35px rgba(0,0,0,0.45)",
-                  zIndex: 9999,
-                  overflow: "visible",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: "16px",
-                  }}
-                >
-                  <strong style={{ color: "#e5ffff", fontSize: "14px" }}>
-                    TEK NOTIFICATIONS
-                  </strong>
-
-                  <span style={{ color: "#00d9ff", fontSize: "11px" }}>
-                    {activeBudgetAlerts.length} ALERTS
-                  </span>
+                <div className="bento-hero-balance ll-tabular">
+                  {formatCurrency(balance)}
                 </div>
 
-                {activeBudgetAlerts.length === 0 ? (
-                  <p style={{ color: "#8999aa", fontSize: "13px", margin: 0 }}>
-                    All systems stable. No budget alerts detected.
-                  </p>
-                ) : (
-                  <div style={{ display: "grid", gap: "12px" }}>
-                    {activeBudgetAlerts.map((budget) => (
-                      <div
-                        key={budget.id}
-                        style={{
-                          padding: "12px",
-                          borderRadius: "8px",
-                          background: "rgba(255,255,255,0.035)",
-                          borderLeft: `3px solid ${
-                            budget.percentage >= 100 ? "#ff6262" : "#ffbd4a"
-                          }`,
-                        }}
-                      >
-                        <strong
-                          style={{
-                            display: "block",
-                            color: budget.percentage >= 100 ? "#ff7777" : "#ffbd4a",
-                            fontSize: "12px",
-                            marginBottom: "5px",
-                          }}
-                        >
-                          {budget.percentage > 100
-                            ? "OVERSPENDING ALERT"
-                            : budget.percentage >= 100
-                              ? "BUDGET LIMIT REACHED"
-                              : "BUDGET WARNING"}
-                        </strong>
-
-                        <span style={{ color: "#e5ffff", fontSize: "13px" }}>
-                          {budget.name}
-                        </span>
-
-                        <p
-                          style={{
-                            color: "#8999aa",
-                            fontSize: "11px",
-                            margin: "5px 0 0",
-                          }}
-                        >
-                          {formatCurrency(budget.spent)} spent of{" "}
-                          {formatCurrency(budget.limit)} (
-                          {Math.round(budget.percentage)}%)
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="header-date">
-              {currentMonth}
-            </div>
-
-            <div className="header-avatar">L</div>
-          </div>
-        </header>
-
-        {/* ENERGY CORE */}
-        <section className="tek-energy-core scroll-reveal">
-          <div className="tek-core-grid" />
-
-          <div className="tek-core-left">
-            <div className="tek-section-label">
-              <span className="tek-pulse" />
-              PRIMARY RESOURCE SYSTEM
-            </div>
-
-            <h2>
-              Your financial
-              <br />
-              <span>energy core.</span>
-            </h2>
-
-            <p>
-              Monitor your resources. Control your spending.
-              Build your financial future.
-            </p>
-
-            <div className="tek-core-status">
-              <ShieldCheck size={15} />
-              FINANCIAL SYSTEM STABLE
-            </div>
-          </div>
-
-          <div className="tek-core-visual">
-            <div className="tek-orbit orbit-one" />
-            <div className="tek-orbit orbit-two" />
-            <div className="tek-orbit orbit-three" />
-
-            <div className="tek-core-circle">
-              <Zap size={35} />
-            </div>
-
-            <div className="tek-core-caption">
-              RESOURCE POWER
-            </div>
-          </div>
-
-          <div className="tek-core-balance">
-            <span>AVAILABLE BALANCE</span>
-
-            <h2>{formatCurrency(balance)}</h2>
-
-            <div className="tek-balance-growth">
-              <ArrowUpRight size={16} />
-              LIVE FINANCIAL BALANCE
-            </div>
-          </div>
-
-          <div className="tek-core-corner top-left" />
-          <div className="tek-core-corner bottom-right" />
-        </section>
-
-        {/* RESOURCE MONITOR */}
-        <section className="tek-resource-section scroll-reveal">
-          <div className="tek-section-heading">
-            <div>
-              <span className="tek-section-label">
-                SYSTEM TELEMETRY
-              </span>
-
-              <h3>Resource Monitor</h3>
-            </div>
-
-            <span className="tek-live-label">
-              <span className="tek-status-light" />
-              LIVE DATA
-            </span>
-          </div>
-
-          <div className="tek-stats-grid">
-            {stats.map((item) => (
-              <StatCard
-                key={item.title}
-                item={item}
-                formatCurrency={formatCurrency}
-              />
-            ))}
-          </div>
-        </section>
-
-        {/* CASH FLOW AND SPENDING BREAKDOWN */}
-        <section className="premium-charts tek-charts scroll-reveal">
-          <article className="premium-panel tek-panel cashflow-panel">
-            <div className="premium-panel-heading">
-              <div>
-                <span className="tek-section-label">
-                  RESOURCE MONITOR
-                </span>
-
-                <h3>Cash flow</h3>
-
-                <p>Income vs expenses over the last 7 days</p>
-              </div>
-
-              <button className="period-button" type="button">
-                Last 7 days⌄
-              </button>
-            </div>
-
-            <div className="chart-legend">
-              <span>
-                <i className="legend-income" />
-                Income
-              </span>
-
-              <span>
-                <i className="legend-expense" />
-                Expenses
-              </span>
-            </div>
-
-            <div className="cashflow-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={dashboardData.weeklyCashFlow}
-                  margin={{ top: 10, right: 8, left: 0, bottom: 0 }}
-                >
-                  <defs>
-                    <linearGradient id="incomeGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#56e6df" stopOpacity={0.32} />
-                      <stop offset="95%" stopColor="#56e6df" stopOpacity={0} />
-                    </linearGradient>
-
-                    <linearGradient id="expenseGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#d7b878" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#d7b878" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-
-                  <CartesianGrid
-                    stroke="#244247"
-                    strokeDasharray="4 5"
-                    vertical={false}
-                  />
-
-                  <XAxis
-                    dataKey="day"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: "#91aeb0", fontSize: 12 }}
-                  />
-
-                  <YAxis hide />
-
-                  <Tooltip
-                    formatter={(value) => formatCurrency(value)}
-                    contentStyle={{
-                      background: "#102126",
-                      border: "1px solid #56e6df",
-                      borderRadius: 8,
-                      color: "#e5ffff",
-                    }}
-                  />
-
-                  <Area
-                    type="monotone"
-                    dataKey="income"
-                    name="Income"
-                    stroke="#56e6df"
-                    strokeWidth={3}
-                    fill="url(#incomeGradient)"
-                    activeDot={{ r: 5 }}
-                    animationDuration={1600}
-                  />
-
-                  <Area
-                    type="monotone"
-                    dataKey="expense"
-                    name="Expenses"
-                    stroke="#d7b878"
-                    strokeWidth={3}
-                    fill="url(#expenseGradient)"
-                    activeDot={{ r: 5 }}
-                    animationDuration={1800}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </article>
-
-          <article className="premium-panel tek-panel spending-panel">
-            <div className="premium-panel-heading">
-              <div>
-                <span className="tek-section-label">
-                  RESOURCE ALLOCATION
-                </span>
-
-                <h3>Spending breakdown</h3>
-
-                <p>Where your money goes</p>
-              </div>
-
-              <button
-                className="more-button"
-                aria-label="More spending options"
-                type="button"
-              >
-                <MoreHorizontal />
-              </button>
-            </div>
-
-            <div className="spending-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={dashboardData.spending}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={65}
-                    outerRadius={90}
-                    paddingAngle={5}
-                    animationDuration={1500}
-                  >
-                    {dashboardData.spending.map((item) => (
-                      <Cell
-                        key={item.name}
-                        fill={item.color}
-                        stroke="transparent"
-                      />
-                    ))}
-                  </Pie>
-
-                  <Tooltip
-                    formatter={(value) => formatCurrency(value)}
-                    contentStyle={{
-                      background: "#102126",
-                      border: "1px solid #56e6df",
-                      borderRadius: 8,
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-
-              <div className="donut-center">
-                <span>TOTAL SPENT</span>
-
-                <strong>
-                  {formatCurrency(dashboardData.monthlyExpenses)}
-                </strong>
-              </div>
-            </div>
-
-            <div className="spending-legend">
-              {dashboardData.spending.map((item) => (
-                <div key={item.name}>
+                <div className="bento-hero-summary">
                   <span>
-                    <i style={{ background: item.color }} />
-                    {item.name}
+                    Income{" "}
+                    <strong className="income ll-tabular">
+                      {formatCurrency(dashboardData.monthlyIncome)}
+                    </strong>
                   </span>
-
-                  <strong>{formatCurrency(item.value)}</strong>
-                </div>
-              ))}
-
-              {dashboardData.spending.length === 0 && (
-                <p>No expense records available yet.</p>
-              )}
-            </div>
-          </article>
-        </section>
-
-        {/* SPENDING INTELLIGENCE */}
-        <section className="premium-panel tek-panel scroll-reveal">
-          <div className="premium-panel-heading">
-            <div>
-              <span className="tek-section-label">
-                TEK FINANCIAL INTELLIGENCE
-              </span>
-
-              <p>
-                Automated analysis of your financial activity and spending patterns
-              </p>
-            </div>
-
-            <Sparkles size={22} color="#65E8B5" />
-          </div>
-
-          {/* FINANCIAL HEALTH SCORE */}
-          <div
-            style={{
-              marginTop: "22px",
-              marginBottom: "22px",
-              padding: "22px",
-              borderRadius: "14px",
-              border: "1px solid rgba(101, 232, 181, 0.3)",
-              background: "linear-gradient(135deg, rgba(101, 232, 181, 0.09), rgba(30, 80, 100, 0.12))",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: "16px",
-                flexWrap: "wrap",
-              }}
-            >
-              <div>
-                <span className="tek-section-label">
-                  TEK FINANCIAL HEALTH INDEX
-                </span>
-
-                <h2
-                  style={{
-                    fontSize: "38px",
-                    margin: "8px 0",
-                    color: "#65E8B5",
-                  }}
-                >
-                  {dashboardData.financialHealthScore === null
-                    ? "--"
-                    : dashboardData.financialHealthScore}
-                  <span style={{ fontSize: "16px", color: "#AAB6C5" }}>
-                    /100
+                  <span className="bento-sep">·</span>
+                  <span>
+                    Expenses{" "}
+                    <strong className="expense ll-tabular">
+                      {formatCurrency(dashboardData.monthlyExpenses)}
+                    </strong>
                   </span>
-                </h2>
-
-                <strong>{dashboardData.financialHealthStatus}</strong>
-              </div>
-
-              <ShieldCheck size={46} color="#65E8B5" />
-            </div>
-
-            <div
-              style={{
-                height: "10px",
-                marginTop: "18px",
-                overflow: "hidden",
-                borderRadius: "20px",
-                background: "rgba(255,255,255,0.1)",
-              }}
-            >
-              <div
-                style={{
-                  height: "100%",
-                  width: `${dashboardData.financialHealthScore ?? 0}%`,
-                  borderRadius: "20px",
-                  background: "linear-gradient(90deg, #36B98A, #65E8B5)",
-                  transition: "width 0.5s ease",
-                }}
-              />
-            </div>
-
-            <p style={{ fontSize: "12px", marginTop: "12px" }}>
-              Your financial performance is evaluated across four key indicators.
-            </p>
-
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-                gap: "12px",
-                marginTop: "18px",
-              }}
-            >
-              {[
-                ["Savings", dashboardData.savingsScore, 40],
-                ["Cash Flow", dashboardData.cashFlowScore, 25],
-                ["Budget Control", dashboardData.budgetScore, 25],
-                ["Spending Discipline", dashboardData.spendingDisciplineScore, 10],
-              ].map(([label, score, maximum]) => (
-                <div
-                  key={label}
-                  style={{
-                    padding: "12px",
-                    borderRadius: "9px",
-                    background: "rgba(0,0,0,0.16)",
-                  }}
-                >
-                  <span className="tek-section-label">{label}</span>
-
-                  <h3 style={{ margin: "8px 0 0", color: "#65E8B5" }}>
-                    {score}
-                    <span style={{ fontSize: "12px", color: "#AAB6C5" }}>
-                      /{maximum}
-                    </span>
-                  </h3>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <h3>Financial Health Analysis</h3>
-
-          {/* FINANCIAL HEALTH METRICS */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-              gap: "14px",
-              marginBottom: "22px",
-            }}
-          >
-            <div
-              style={{
-                padding: "18px",
-                borderRadius: "12px",
-                background: "rgba(101, 232, 181, 0.06)",
-                border: "1px solid rgba(101, 232, 181, 0.2)",
-              }}
-            >
-              <span className="tek-section-label">NET CASH FLOW</span>
-
-              <h2
-                style={{
-                  color: dashboardData.netCashFlow >= 0 ? "#65E8B5" : "#FF7777",
-                  margin: "12px 0 0",
-                }}
-              >
-                {formatCurrency(dashboardData.netCashFlow)}
-              </h2>
-            </div>
-
-            <div
-              style={{
-                padding: "18px",
-                borderRadius: "12px",
-                background: "rgba(101, 232, 181, 0.06)",
-                border: "1px solid rgba(101, 232, 181, 0.2)",
-              }}
-            >
-              <span className="tek-section-label">SAVINGS RATE</span>
-
-              <h2
-                style={{
-                  color:
-                    dashboardData.savingsRate === null
-                      ? "#AAB6C5"
-                      : dashboardData.savingsRate >= 20
-                        ? "#65E8B5"
-                        : "#FFB86B",
-                  margin: "12px 0 0",
-                }}
-              >
-                {dashboardData.savingsRate === null
-                  ? "N/A"
-                  : `${dashboardData.savingsRate.toFixed(1)}%`}
-              </h2>
-            </div>
-          </div>
-
-          {/* TEK RECOMMENDATION */}
-          <div
-            style={{
-              padding: "20px",
-              marginBottom: "22px",
-              border: "1px solid rgba(101, 232, 181, 0.25)",
-              borderRadius: "12px",
-              background: "rgba(101, 232, 181, 0.06)",
-            }}
-          >
-            <span className="tek-section-label">
-              <Sparkles size={13} style={{ display: "inline", marginRight: "6px" }} />
-              TEK FINANCIAL RECOMMENDATION
-            </span>
-
-            <p style={{ marginBottom: 0, lineHeight: 1.7 }}>
-              {dashboardData.financialInsight}
-            </p>
-          </div>
-
-          {/* SPENDING INTELLIGENCE */}
-          {dashboardData.topSpendingCategory ? (
-            <>
-              <div
-                style={{
-                  padding: "20px",
-                  marginBottom: "22px",
-                  border: "1px solid rgba(101, 232, 181, 0.25)",
-                  borderRadius: "12px",
-                  background: "rgba(101, 232, 181, 0.06)",
-                }}
-              >
-                <span className="tek-section-label">
-                  HIGHEST SPENDING CATEGORY
-                </span>
-
-                <h2 style={{ margin: "12px 0 5px" }}>
-                  {dashboardData.topSpendingCategory.name}
-                </h2>
-
-                <h3 style={{ color: "#65E8B5", margin: 0 }}>
-                  {formatCurrency(dashboardData.topSpendingCategory.value)}
-                </h3>
-
-                <p>
-                  {dashboardData.topCategoryPercentage.toFixed(1)}% of your
-                  monthly expenses
-                </p>
-              </div>
-
-              <span className="tek-section-label">
-                TOP SPENDING CATEGORIES
-              </span>
-
-              <div className="spending-legend">
-                {dashboardData.topThreeCategories.map((item) => {
-                  const percentage =
-                    dashboardData.monthlyExpenses > 0
-                      ? (item.value / dashboardData.monthlyExpenses) * 100
-                      : 0;
-
-                  return (
-                    <div key={item.name}>
+                  {dashboardData.savingsRate !== null && (
+                    <>
+                      <span className="bento-sep">·</span>
                       <span>
-                        <i style={{ background: item.color }} />
-                        {item.name} ({percentage.toFixed(1)}%)
-                      </span>
-
-                      <strong>{formatCurrency(item.value)}</strong>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            <p>
-              No spending insights available yet. Add an expense to
-              activate spending analysis.
-            </p>
-          )}
-        </section>
-
-        {/* TEK FINANCIAL HEALTH HISTORY */}
-        <section className="premium-panel tek-panel scroll-reveal" style={{ marginTop: "28px" }}>
-          <div className="premium-panel-heading">
-            <div>
-              <span className="tek-section-label">
-                TEK PERFORMANCE ARCHIVE
-              </span>
-
-              <h3>Financial Health History</h3>
-
-              <p>Your monthly financial health score over time.</p>
-            </div>
-
-            <Activity size={22} color="#65E8B5" />
-          </div>
-
-          {historyLoading ? (
-            <p style={{ color: "#8999aa", fontSize: "13px" }}>
-              Loading financial history...
-            </p>
-          ) : historyChartData.length === 0 ? (
-            <p style={{ color: "#8999aa", fontSize: "13px" }}>
-              Your monthly score history will appear here once your first
-              financial health score is saved.
-            </p>
-          ) : (
-            <>
-              <div style={{ height: "260px", marginTop: "20px" }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={historyChartData}
-                    margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
-                  >
-                    <CartesianGrid
-                      stroke="#244247"
-                      strokeDasharray="4 5"
-                      vertical={false}
-                    />
-
-                    <XAxis
-                      dataKey="month"
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fill: "#91aeb0", fontSize: 12 }}
-                    />
-
-                    <YAxis
-                      domain={[0, 100]}
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fill: "#91aeb0", fontSize: 12 }}
-                    />
-
-                    <Tooltip
-                      formatter={(value) => [`${value}/100`, "Health Score"]}
-                      contentStyle={{
-                        background: "#102126",
-                        border: "1px solid #56e6df",
-                        borderRadius: 8,
-                        color: "#e5ffff",
-                      }}
-                    />
-
-                    <Line
-                      type="monotone"
-                      dataKey="score"
-                      name="Health Score"
-                      stroke="#65E8B5"
-                      strokeWidth={3}
-                      dot={{ r: 5, fill: "#65E8B5" }}
-                      activeDot={{ r: 7 }}
-                      animationDuration={1200}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-
-              <p style={{ color: "#8999aa", fontSize: "11px", marginTop: "12px" }}>
-                One record is maintained per month. Your current month's
-                record updates as your financial activity changes.
-              </p>
-            </>
-          )}
-        </section>
-
-        {/* TEK SMART BUDGET MONITOR */}
-        <section
-          className="scroll-reveal"
-          style={{
-            marginTop: "32px",
-            marginBottom: "28px",
-            padding: "24px",
-            borderRadius: "14px",
-            border: "1px solid rgba(0, 220, 255, 0.2)",
-            background: "linear-gradient(135deg, rgba(0, 35, 48, 0.55), rgba(10, 18, 30, 0.85))",
-            boxShadow: "0 0 25px rgba(0, 200, 255, 0.05)",
-          }}
-        >
-          <div style={{ marginBottom: "20px" }}>
-            <div
-              style={{
-                color: "#00d9ff",
-                fontSize: "11px",
-                fontWeight: 800,
-                letterSpacing: "2px",
-              }}
-            >
-              TEK FINANCIAL ALERTS
-            </div>
-
-            <h2 style={{ margin: "8px 0", fontSize: "21px" }}>
-              SMART BUDGET MONITOR
-            </h2>
-
-            <p style={{ color: "#8999aa", fontSize: "13px", margin: 0 }}>
-              Monitoring your current month's spending limits.
-            </p>
-
-            <p style={{ color: "#00d9ff", fontSize: "12px", marginTop: "10px" }}>
-              {activeBudgetAlerts.length} budget
-              {activeBudgetAlerts.length === 1 ? "" : "s"} need attention
-            </p>
-          </div>
-
-          {budgetAlerts.length === 0 ? (
-            <p style={{ color: "#8999aa", fontSize: "13px" }}>
-              No budgets configured. Create a budget to activate TEK alerts.
-            </p>
-          ) : (
-            <div style={{ display: "grid", gap: "14px" }}>
-              {budgetAlerts.map((budget) => {
-                const isDanger = budget.status === "danger";
-                const isWarning = budget.status === "warning";
-
-                const statusColor = isDanger
-                  ? "#ff6262"
-                  : isWarning
-                    ? "#ffbd4a"
-                    : "#35d99a";
-
-                const statusText = isDanger
-                  ? "OVER BUDGET"
-                  : isWarning
-                    ? "NEAR LIMIT"
-                    : "ON TRACK";
-
-                return (
-                  <div
-                    key={budget.id}
-                    style={{
-                      padding: "16px",
-                      borderRadius: "10px",
-                      background: "rgba(255,255,255,0.025)",
-                      border: `1px solid ${statusColor}35`,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: "12px",
-                        flexWrap: "wrap",
-                        marginBottom: "12px",
-                      }}
-                    >
-                      <div>
-                        <strong style={{ color: "#e6f2fa", fontSize: "14px" }}>
-                          {budget.name}
+                        Saved{" "}
+                        <strong className="ll-tabular">
+                          {dashboardData.savingsRate.toFixed(0)}%
                         </strong>
+                      </span>
+                    </>
+                  )}
+                </div>
 
-                        <div style={{ color: "#8999aa", fontSize: "11px", marginTop: "4px" }}>
-                          {budget.category === "Overall" || budget.category === "Custom"
-                            ? "All expenses"
-                            : `Tracking: ${budget.category}`}
-                        </div>
-                      </div>
+                <div className="bento-hero-actions">
+                  <button
+                    type="button"
+                    className="bento-sim-trigger-btn"
+                    onClick={() => setSimOpen(true)}
+                  >
+                    <Calculator size={14} /> Can I afford this?
+                  </button>
+                </div>
+              </div>
 
-                      <span
-                        style={{
-                          color: statusColor,
-                          fontSize: "10px",
-                          fontWeight: 800,
-                          letterSpacing: "1px",
-                        }}
+              <WalletHero3D
+                accentColor={
+                  curatedProfile?.accentColor || lifestyleConfig.accentColor
+                }
+              />
+            </section>
+
+            {/* 2. FINANCIAL OVERVIEW DUAL-CHART CARD */}
+            <section className="bento-card bento-overview-card bento-3d-card bento-stagger-2">
+              <div className="bento-card-header">
+                <div>
+                  <h3>Financial overview</h3>
+                </div>
+
+                <div className="bento-card-controls">
+                  <div className="bento-range-tabs" role="group" aria-label="Timeframe">
+                    {cashFlowRangeOptions.map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        className={cashFlowDays === days ? "active" : ""}
+                        onClick={() => setCashFlowDays(days)}
                       >
-                        {statusText}
-                      </span>
-                    </div>
+                        {days}D
+                      </button>
+                    ))}
+                  </div>
 
-                    <div
-                      style={{
-                        height: "7px",
-                        background: "rgba(255,255,255,0.08)",
-                        borderRadius: "20px",
-                        overflow: "hidden",
-                        marginBottom: "10px",
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${Math.min(budget.percentage, 100)}%`,
-                          height: "100%",
-                          background: statusColor,
-                          borderRadius: "20px",
-                          transition: "width 0.4s ease",
-                        }}
-                      />
-                    </div>
+                  <button
+                    type="button"
+                    className="bento-arrow-btn"
+                    onClick={() => navigate("/analytics")}
+                    aria-label="Open full analytics"
+                    title="View detailed analytics"
+                  >
+                    <ArrowUpRight size={16} />
+                  </button>
+                </div>
+              </div>
 
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        gap: "10px",
-                        color: "#9aabba",
-                        fontSize: "12px",
-                      }}
-                    >
+              <div className="bento-dual-charts">
+                {/* Left: Smooth Multi-Line Trend */}
+                <div className="bento-chart-slot">
+                  <div className="bento-chart-caption">
+                    <span>Cash flow ({cashFlowDays} days)</span>
+                    <div className="bento-inline-legend">
                       <span>
-                        {formatCurrency(budget.spent)} / {formatCurrency(budget.limit)}
+                        <i style={{ background: "#10d990" }} /> Income
                       </span>
-
-                      <strong style={{ color: statusColor }}>
-                        {Math.round(budget.percentage)}%
-                      </strong>
+                      <span>
+                        <i style={{ background: "#9b6dff" }} /> Expenses
+                      </span>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
 
-        {/* TRANSACTION INVENTORY */}
-        <section className="premium-panel tek-panel recent-panel scroll-reveal">
-          <div className="premium-panel-heading">
-            <div>
-              <span className="tek-section-label">
-                ACTIVITY DATABASE
-              </span>
+                  <div className="bento-chart-canvas">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart
+                        data={dashboardData.cashFlowSeries}
+                        margin={{ top: 10, right: 8, left: -18, bottom: 0 }}
+                      >
+                        <CartesianGrid
+                          stroke="rgba(255,255,255,0.06)"
+                          strokeDasharray="3 4"
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="day"
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: "#71717a", fontSize: 11 }}
+                        />
+                        <YAxis
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: "#71717a", fontSize: 11 }}
+                          width={42}
+                        />
+                        <Tooltip
+                          formatter={(val) => formatCurrency(val)}
+                          contentStyle={{
+                            background: "#18181c",
+                            border: "1px solid rgba(255,255,255,0.12)",
+                            borderRadius: 12,
+                            color: "#f4f4f5",
+                            fontSize: 13,
+                          }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="income"
+                          name="Income"
+                          stroke="#10d990"
+                          strokeWidth={2.6}
+                          dot={false}
+                          activeDot={{ r: 5 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="expense"
+                          name="Expenses"
+                          stroke="#9b6dff"
+                          strokeWidth={2.6}
+                          dot={false}
+                          activeDot={{ r: 5 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
 
-              <h3>Transaction inventory</h3>
+                {/* Right: Multi-Color Rounded Vertical Bar Chart */}
+                <div className="bento-chart-slot">
+                  <div className="bento-chart-caption">
+                    <span>Top spending categories</span>
+                    {dashboardData.savingsRate !== null && (
+                      <span className="bento-mini-delta ll-tabular">
+                        {dashboardData.savingsRate >= 0 ? "+" : ""}
+                        {dashboardData.savingsRate.toFixed(1)}% saved
+                      </span>
+                    )}
+                  </div>
 
-              <p>Your latest financial activity</p>
-            </div>
-
-            <button
-              className="view-all"
-              type="button"
-              onClick={() => navigate("/transactions")}
-            >
-              View all transactions ↗
-            </button>
+                  <div className="bento-chart-canvas">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={dashboardData.barChartData}
+                        margin={{ top: 10, right: 6, left: -18, bottom: 0 }}
+                        barCategoryGap="24%"
+                      >
+                        <CartesianGrid
+                          stroke="rgba(255,255,255,0.06)"
+                          strokeDasharray="3 4"
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="name"
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: "#71717a", fontSize: 11 }}
+                        />
+                        <YAxis
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: "#71717a", fontSize: 11 }}
+                          width={42}
+                        />
+                        <Tooltip
+                          formatter={(val, _name, item) => [
+                            formatCurrency(val),
+                            item?.payload?.fullName || "Spent",
+                          ]}
+                          cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                          contentStyle={{
+                            background: "#18181c",
+                            border: "1px solid rgba(255,255,255,0.12)",
+                            borderRadius: 12,
+                            color: "#f4f4f5",
+                            fontSize: 13,
+                          }}
+                        />
+                        <Bar dataKey="value" radius={[8, 8, 8, 8]} maxBarSize={32}>
+                          {dashboardData.barChartData.map((entry, idx) => (
+                            <Cell
+                              key={entry.fullName || idx}
+                              fill={entry.value > 0 ? entry.color : "#232329"}
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
 
-          <div className="tek-database-bar">
-            <Database size={15} />
+          {/* 3. RIGHT COLUMN: RECENT TRANSACTIONS (DATE-GROUPED) */}
+          <section className="bento-card bento-transactions-card bento-3d-card bento-stagger-3">
+            <div className="bento-card-header">
+              <h3>Recent transactions</h3>
+              <button
+                type="button"
+                className="bento-arrow-btn"
+                onClick={() => navigate("/transactions")}
+                aria-label="View all transactions"
+                title="Open all transactions"
+              >
+                <ArrowUpRight size={16} />
+              </button>
+            </div>
 
-            <span>FINANCIAL RECORDS</span>
-
-            <span className="tek-record-count">
-              {safeTransactions.length} RECORDS
-            </span>
-          </div>
-
-          <div className="transaction-table">
-            {dashboardData.recentTransactions.length > 0 ? (
-              dashboardData.recentTransactions.map((item) => (
-                <TransactionRow
-                  key={item.id}
-                  item={item}
-                  formatCurrency={formatCurrency}
-                />
-              ))
+            {dashboardData.recentCount === 0 ? (
+              <div className="bento-empty-state">
+                <Receipt size={28} />
+                <strong>No transactions yet</strong>
+                <p>Record your first income or expense to see live activity here.</p>
+                <button
+                  type="button"
+                  className="bento-accent-btn"
+                  onClick={() => navigate("/transactions")}
+                >
+                  <Plus size={15} /> Add transaction
+                </button>
+              </div>
             ) : (
-              <p>
-                No transactions recorded yet. Add your first transaction
-                to get started.
-              </p>
+              <div className="bento-tx-groups">
+                {dashboardData.groupedTransactions.map((group) => (
+                  <div key={group.label} className="bento-tx-group">
+                    <span className="bento-tx-date-label">{group.label}</span>
+
+                    <div className="bento-tx-group-list">
+                      {group.items.map((item, idx) => {
+                        const isIncome =
+                          String(item.type || "").toLowerCase() === "income";
+                        const badgeColor = isIncome
+                          ? "#10d990"
+                          : BENTO_BAR_COLORS[idx % BENTO_BAR_COLORS.length];
+
+                        return (
+                          <div key={item.id} className="bento-tx-row">
+                            <span
+                              className="bento-tx-avatar"
+                              style={{
+                                background: `${badgeColor}20`,
+                                color: badgeColor,
+                              }}
+                            >
+                              {isIncome ? (
+                                <TrendingUp size={16} />
+                              ) : (
+                                <Receipt size={16} />
+                              )}
+                            </span>
+
+                            <div className="bento-tx-info">
+                              <strong>{item.title || "Untitled"}</strong>
+                              <span>{item.category || "Other"}</span>
+                            </div>
+
+                            <div className="bento-tx-amount-col">
+                              <strong
+                                className={`ll-tabular ${
+                                  isIncome ? "income" : "expense"
+                                }`}
+                              >
+                                {isIncome ? "+ " : "- "}
+                                {formatCurrency(item.amount)}
+                              </strong>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-          </div>
-        </section>
+          </section>
+        </div>
 
-        {/* FOOTER */}
-        <footer className="premium-footer tek-footer scroll-reveal">
-          <span>LifeLedger © {new Date().getFullYear()}</span>
+        {/* BOTTOM ROW: LIFESTYLE HUB & INSIGHTS FEED (LEFT) + FINANCIAL HEALTH GAUGE (RIGHT) */}
+        <div className="bento-lower-grid">
+          <section className="bento-card bento-feed-card bento-3d-card bento-stagger-4">
+            <div className="bento-card-header">
+              <div>
+                <h3>
+                  {curatedProfile?.archetypeName
+                    ? `${curatedProfile.archetypeName} hub`
+                    : `${lifestyleConfig.label} hub & insights`}
+                </h3>
+              </div>
+              <div className="bento-card-controls">
+                <button
+                  type="button"
+                  className="bento-small-pill-btn"
+                  onClick={() => navigate("/onboarding")}
+                >
+                  {curatedProfile ? "Retake quiz" : "Personalize"}
+                </button>
+                <button
+                  type="button"
+                  className="bento-arrow-btn"
+                  onClick={() => navigate("/goals")}
+                  aria-label="Open goals"
+                  title="View goals & budgets"
+                >
+                  <ArrowUpRight size={16} />
+                </button>
+              </div>
+            </div>
 
-          <span>
-            TEK FINANCIAL SYSTEM{" "}
-            <span className="tek-footer-dot">✦</span>
-          </span>
-        </footer>
-      </main>
-    </div>
+            <div className="bento-feed-columns">
+              {/* Left Nested Panel: Dynamically Curated by ML Profile */}
+              <LifestyleFocusPanel
+                lifestyleMode={lifestyleMode}
+                dashboardData={dashboardData}
+                budgetAlerts={budgetAlerts}
+              />
+
+              {/* Right Nested Feed: Clear, Readable Insights & Goal Progress */}
+              <div className="bento-insights-stack">
+                <article className="bento-feed-item">
+                  <div className="bento-feed-item-top">
+                    <span className="bento-feed-icon accent">
+                      <Sparkles size={15} />
+                    </span>
+                    <div>
+                      <strong>Monthly insight</strong>
+                      <small>
+                        {curatedProfile?.archetypeName || lifestyleConfig.label} summary
+                      </small>
+                    </div>
+                  </div>
+                  <p>{dashboardData.financialInsight}</p>
+                </article>
+
+                <article className="bento-feed-item">
+                  <div className="bento-feed-item-top">
+                    <span className="bento-feed-icon violet">
+                      <Target size={15} />
+                    </span>
+                    <div>
+                      <strong>
+                        {topGoal ? topGoal.name : "Savings goals"}
+                      </strong>
+                      <small>
+                        {topGoal
+                          ? `${Math.round(topGoalPct)}% completed`
+                          : "Plan a target"}
+                      </small>
+                    </div>
+                  </div>
+
+                  {topGoal ? (
+                    <>
+                      <p className="ll-tabular">
+                        {formatCurrency(topGoal.saved)} saved out of{" "}
+                        {formatCurrency(topGoal.target)} target
+                        {topGoal.deadline ? ` · Due ${topGoal.deadline}` : ""}.
+                      </p>
+                      <div className="bento-bar-track">
+                        <div
+                          className="bento-bar-fill"
+                          style={{
+                            width: `${topGoalPct}%`,
+                            background: "#9b6dff",
+                          }}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <p>
+                      {dashboardData.topSpendingCategory
+                        ? `Your highest expense category this month is ${dashboardData.topSpendingCategory.fullName} (${formatCurrency(
+                            dashboardData.topSpendingCategory.value
+                          )}).`
+                        : "Set your first savings goal to track progress right from your dashboard."}
+                    </p>
+                  )}
+                </article>
+              </div>
+            </div>
+          </section>
+
+          {/* 4. BOTTOM RIGHT: FINANCIAL HEALTH SEMICIRCLE GAUGE */}
+          <section className="bento-card bento-health-card bento-3d-card bento-stagger-5">
+            <div className="bento-card-header">
+              <h3>Financial health</h3>
+              <button
+                type="button"
+                className="bento-arrow-btn"
+                onClick={() => navigate("/analytics")}
+                aria-label="View financial health analytics"
+                title="View detailed score breakdown"
+              >
+                <ArrowUpRight size={16} />
+              </button>
+            </div>
+
+            <FinancialHealthGauge
+              score={dashboardData.financialHealthScore}
+              status={dashboardData.financialHealthStatus}
+            />
+          </section>
+        </div>
+      </div>
+
+      <AffordabilitySimulatorModal
+        open={simOpen}
+        onClose={() => setSimOpen(false)}
+      />
+    </AppShell>
   );
 }
 

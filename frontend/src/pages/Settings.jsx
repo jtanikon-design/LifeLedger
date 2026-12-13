@@ -1,135 +1,122 @@
-
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useFinance } from "../context/FinanceContext";
 import { useAuth } from "../context/AuthContext";
 import API from "../services/api";
+import AppShell from "../components/AppShell";
+import ConfirmModal from "../components/ConfirmModal";
 
 import {
-  LayoutDashboard,
-  Receipt,
-  Wallet,
-  Target,
-  BarChart3,
-  Settings as SettingsIcon,
   Bell,
-  Zap,
   User,
   Globe,
-  Palette,
   ShieldCheck,
-  Database,
   Save,
   RotateCcw,
-  Moon,
-  Sun,
-  Smartphone,
   LogOut,
+  Sparkles,
+  Brain,
+  ArrowRight,
+  Sliders,
 } from "lucide-react";
 
-const defaultProfile = {
-  name: "LifeLedger User",
-  email: "user@lifeledger.com",
-};
-
 const defaultPreferences = {
-  currency: "INR",
+  currency: "USD",
   theme: "dark",
+  lifestyleMode: "individual",
   notifications: true,
   budgetAlerts: true,
   goalAlerts: true,
-  weeklyReport: false,
 };
 
-const loadStoredData = (key, fallback) => {
-  try {
-    const saved = localStorage.getItem(key);
-    return saved
-      ? { ...fallback, ...JSON.parse(saved) }
-      : fallback;
-  } catch {
-    return fallback;
-  }
-};
+function SettingToggle({ checked, onChange }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      className={`tek-setting-toggle ${checked ? "enabled" : ""}`}
+      onClick={() => onChange(!checked)}
+    >
+      <span />
+    </button>
+  );
+}
 
 function Settings() {
   const navigate = useNavigate();
-  const { currency, setCurrency } = useFinance();
-  const { logout, user } = useAuth();
+  const {
+    currency,
+    setCurrency,
+    lifestyleMode,
+    lifestyleConfig,
+    curatedProfile,
+    preferences: contextPreferences,
+    updatePreferencesState,
+    showToast,
+  } = useFinance();
+  const { logout, user, updateUser } = useAuth();
 
-  const [profile, setProfile] = useState(() =>
-    loadStoredData("lifeledger-profile", defaultProfile)
-  );
+  const [profile, setProfile] = useState(() => ({
+    name: user?.name || "",
+    email: user?.email || "",
+  }));
 
   const [preferences, setPreferences] = useState(() => ({
-    ...loadStoredData(
-      "lifeledger-preferences",
-      defaultPreferences
-    ),
+    ...defaultPreferences,
+    ...contextPreferences,
     currency,
+    lifestyleMode,
   }));
 
   const [savedMessage, setSavedMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
 
-  // Load profile and preferences from the database
   useEffect(() => {
     let cancelled = false;
 
     const loadSettings = async () => {
       try {
-        const [profileResponse, preferencesResponse] =
-          await Promise.all([
-            API.get("/settings/profile"),
-            API.get("/settings/preferences"),
-          ]);
+        const [profileResponse, preferencesResponse] = await Promise.all([
+          API.get("/settings/profile"),
+          API.get("/settings/preferences"),
+        ]);
 
         if (cancelled) return;
 
-        if (profileResponse.data.success) {
-          const databaseProfile = {
-            ...defaultProfile,
-            ...profileResponse.data.profile,
-          };
-
-          setProfile(databaseProfile);
-
-          localStorage.setItem(
-            "lifeledger-profile",
-            JSON.stringify(databaseProfile)
-          );
+        if (profileResponse.data.success && profileResponse.data.profile) {
+          setProfile({
+            name: profileResponse.data.profile.name || "",
+            email: profileResponse.data.profile.email || "",
+          });
         }
 
-        if (preferencesResponse.data.success) {
+        if (
+          preferencesResponse.data.success &&
+          preferencesResponse.data.preferences
+        ) {
+          const p = preferencesResponse.data.preferences;
           const databasePreferences = {
-            currency: preferencesResponse.data.preferences.currency,
-            theme: preferencesResponse.data.preferences.theme,
-            notifications:
-              preferencesResponse.data.preferences.notifications,
-            budgetAlerts:
-              preferencesResponse.data.preferences.budget_alerts,
-            goalAlerts:
-              preferencesResponse.data.preferences.goal_alerts,
-            weeklyReport:
-              preferencesResponse.data.preferences.weekly_report,
+            currency: p.currency,
+            theme: "dark",
+            lifestyleMode: p.lifestyle_mode || "individual",
+            notifications: p.notifications,
+            budgetAlerts: p.budget_alerts,
+            goalAlerts: p.goal_alerts,
+            curatedProfile: p.curated_profile || null,
+            surveyCompleted: Boolean(p.survey_completed),
           };
 
           setPreferences(databasePreferences);
-          setCurrency(databasePreferences.currency);
-
-          localStorage.setItem(
-            "lifeledger-preferences",
-            JSON.stringify(databasePreferences)
-          );
+          updatePreferencesState(databasePreferences);
         }
       } catch (error) {
-        console.error("Could not load settings from database:", error);
-
+        console.error("Could not load settings:", error);
         if (!cancelled) {
-          setSavedMessage(
-            "Could not connect to database. Showing browser backup."
-          );
+          setErrorMessage("Could not load latest settings. Showing cached values.");
         }
       } finally {
         if (!cancelled) {
@@ -143,7 +130,7 @@ function Settings() {
     return () => {
       cancelled = true;
     };
-  }, [setCurrency]);
+  }, [updatePreferencesState]);
 
   const updateProfile = (key, value) => {
     setProfile((previous) => ({
@@ -152,6 +139,7 @@ function Settings() {
     }));
 
     setSavedMessage("");
+    setErrorMessage("");
   };
 
   const updatePreference = (key, value) => {
@@ -165,154 +153,121 @@ function Settings() {
     }
 
     setSavedMessage("");
+    setErrorMessage("");
   };
 
-  // Save profile and preferences to SQLite
   const saveSettings = async () => {
+    setSavedMessage("");
+    setErrorMessage("");
+
     if (!profile.name.trim() || !profile.email.trim()) {
-      alert("Please enter your name and email address.");
+      setErrorMessage("Please enter your name and email address.");
       return;
     }
 
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!emailPattern.test(profile.email.trim())) {
-      alert("Please enter a valid email address.");
+      setErrorMessage("Please enter a valid email address.");
       return;
     }
 
     const updatedProfile = {
       name: profile.name.trim(),
-      email: profile.email.trim(),
+      email: profile.email.trim().toLowerCase(),
     };
 
     const updatedPreferences = {
       ...preferences,
       currency,
+      theme: "dark",
+      lifestyleMode,
     };
 
     setSaving(true);
-    setSavedMessage("");
 
     try {
-      const [profileResponse, preferencesResponse] =
-        await Promise.all([
-          API.put("/settings/profile", updatedProfile),
-          API.put("/settings/preferences", {
-            currency: updatedPreferences.currency,
-            theme: updatedPreferences.theme,
-            notifications: updatedPreferences.notifications,
-            budgetAlerts: updatedPreferences.budgetAlerts,
-            goalAlerts: updatedPreferences.goalAlerts,
-            weeklyReport: updatedPreferences.weeklyReport,
-          }),
-        ]);
+      const [profileResponse, preferencesResponse] = await Promise.all([
+        API.put("/settings/profile", updatedProfile),
+        API.put("/settings/preferences", {
+          currency: updatedPreferences.currency,
+          theme: "dark",
+          lifestyleMode: updatedPreferences.lifestyleMode,
+          notifications: updatedPreferences.notifications,
+          budgetAlerts: updatedPreferences.budgetAlerts,
+          goalAlerts: updatedPreferences.goalAlerts,
+          weeklyReport: false,
+        }),
+      ]);
 
-      if (
-        !profileResponse.data.success ||
-        !preferencesResponse.data.success
-      ) {
+      if (!profileResponse.data.success || !preferencesResponse.data.success) {
         throw new Error("Settings could not be saved.");
       }
 
-      setProfile(updatedProfile);
+      const savedProfile = profileResponse.data.profile || updatedProfile;
+      setProfile(savedProfile);
       setPreferences(updatedPreferences);
 
-      localStorage.setItem(
-        "lifeledger-profile",
-        JSON.stringify(updatedProfile)
-      );
+      updateUser(savedProfile, profileResponse.data.token);
+      updatePreferencesState(updatedPreferences);
 
-      localStorage.setItem(
-        "lifeledger-preferences",
-        JSON.stringify(updatedPreferences)
-      );
-
-      setSavedMessage("Settings saved successfully to database!");
+      setSavedMessage("Settings saved successfully.");
+      showToast("Settings saved.", "success");
     } catch (error) {
       console.error("Settings save failed:", error);
-
-      setSavedMessage(
+      setErrorMessage(
         error.response?.data?.message ||
-          "Could not save settings. Please check your backend."
+          "Could not save settings. Please try again."
       );
     } finally {
       setSaving(false);
     }
   };
 
-  // Reset database settings
-  const resetSettings = async () => {
-    if (
-      !window.confirm(
-        "Reset all settings to their default values?"
-      )
-    ) {
-      return;
-    }
-
+  const executeResetSettings = async () => {
     setSaving(true);
     setSavedMessage("");
+    setErrorMessage("");
 
     try {
-      const [profileResponse, preferencesResponse] =
-        await Promise.all([
-          API.put("/settings/profile", defaultProfile),
-          API.put("/settings/preferences", {
-            currency: "INR",
-            theme: "dark",
-            notifications: true,
-            budgetAlerts: true,
-            goalAlerts: true,
-            weeklyReport: false,
-          }),
-        ]);
+      const preferencesResponse = await API.put("/settings/preferences", {
+        currency: defaultPreferences.currency,
+        theme: "dark",
+        lifestyleMode: defaultPreferences.lifestyleMode,
+        notifications: defaultPreferences.notifications,
+        budgetAlerts: defaultPreferences.budgetAlerts,
+        goalAlerts: defaultPreferences.goalAlerts,
+        weeklyReport: false,
+      });
 
-      if (
-        !profileResponse.data.success ||
-        !preferencesResponse.data.success
-      ) {
-        throw new Error("Could not reset settings.");
+      if (!preferencesResponse.data.success) {
+        throw new Error("Could not reset preferences.");
       }
 
-      setProfile({ ...defaultProfile });
       setPreferences({ ...defaultPreferences });
-      setCurrency("INR");
+      updatePreferencesState({
+        ...defaultPreferences,
+        curatedProfile,
+      });
 
-      localStorage.setItem(
-        "lifeledger-profile",
-        JSON.stringify(defaultProfile)
-      );
-
-      localStorage.setItem(
-        "lifeledger-preferences",
-        JSON.stringify(defaultPreferences)
-      );
-
-      setSavedMessage("Default settings restored successfully!");
+      setSavedMessage("Default preferences restored.");
+      showToast("Preferences restored to defaults.", "success");
     } catch (error) {
       console.error("Settings reset failed:", error);
-
-      setSavedMessage(
+      setErrorMessage(
         error.response?.data?.message ||
           "Could not reset settings. Please try again."
       );
     } finally {
       setSaving(false);
+      setConfirmAction(null);
     }
   };
 
-  // Log out the current commander
-  const handleLogout = () => {
-    const confirmed = window.confirm(
-      "Are you sure you want to log out of LifeLedger?"
-    );
-
-    if (!confirmed) return;
-
+  const executeLogout = () => {
+    setConfirmAction(null);
     logout();
 
-    // Clear browser-side financial data backups
     localStorage.removeItem("lifeledger-transactions");
     localStorage.removeItem("lifeledger-budgets");
     localStorage.removeItem("lifeledger-goals");
@@ -322,430 +277,281 @@ function Settings() {
     navigate("/login", { replace: true });
   };
 
-  const Toggle = ({ checked, onChange }) => (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      className={`tek-setting-toggle ${
-        checked ? "enabled" : ""
-      }`}
-      onClick={() => onChange(!checked)}
-    >
-      <span />
-    </button>
-  );
+  const accentColor = curatedProfile?.accentColor || lifestyleConfig.accentColor;
 
   return (
-    <div className="tek-dashboard tek-transactions tek-settings">
-      <aside className="tek-sidebar">
-        <div className="tek-brand">
-          <div className="tek-brand-icon">
-            <Zap size={24} />
-          </div>
-
-          <div>
-            <h2>LIFELEDGER</h2>
-            <span>TEK FINANCIAL SYSTEM</span>
-          </div>
+    <AppShell
+      activePage="Settings"
+      title="Settings"
+      subtitle="Manage your curated financial profile, display currency, and alert preferences."
+      pageClassName="tek-settings"
+    >
+      {savedMessage && (
+        <div className="tek-settings-message">
+          <ShieldCheck size={17} />
+          {savedMessage}
         </div>
+      )}
 
-        <div className="tek-sidebar-label">COMMAND MENU</div>
-
-        <nav className="tek-nav">
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/")}
-          >
-            <LayoutDashboard size={18} />
-            <span>Dashboard</span>
-          </button>
-
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/transactions")}
-          >
-            <Receipt size={18} />
-            <span>Transactions</span>
-          </button>
-
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/budgets")}
-          >
-            <Wallet size={18} />
-            <span>Budgets</span>
-          </button>
-
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/analytics")}
-          >
-            <BarChart3 size={18} />
-            <span>Analytics</span>
-          </button>
-
-          <button
-            className="tek-nav-item"
-            onClick={() => navigate("/goals")}
-          >
-            <Target size={18} />
-            <span>Goals</span>
-          </button>
-        </nav>
-
-        <div className="tek-sidebar-bottom">
-          <button className="tek-nav-item active">
-            <SettingsIcon size={18} />
-            <span>Settings</span>
-          </button>
-
-          <div className="tek-system-status">
-            <span className="tek-status-dot" />
-            SYSTEM ONLINE
-          </div>
-
-          <span className="tek-sidebar-version">
-            FINANCIAL DATABASE v1.0
-          </span>
+      {errorMessage && (
+        <div className="tek-settings-message tek-settings-message-error">
+          <ShieldCheck size={17} />
+          {errorMessage}
         </div>
-      </aside>
+      )}
 
-      <main className="tek-main">
-        <header className="tek-header">
-          <div>
-            <div className="tek-header-eyebrow">
-              <ShieldCheck size={13} /> SYSTEM CONFIGURATION
-            </div>
-
-            <h1>Settings Center</h1>
-          </div>
-
-          <div className="tek-header-right">
-            <span className="tek-live-indicator">SYSTEM ONLINE</span>
-
-            <button
-              className="tek-icon-button"
-              aria-label="Notifications"
+      {/* ML-CURATED FINANCIAL DNA PROFILE */}
+      <section className="tek-settings-panel bento-ml-profile-panel">
+        <div className="bento-ml-profile-top">
+          <div className="tek-settings-panel-heading" style={{ marginBottom: 0 }}>
+            <span
+              className="tek-settings-panel-icon"
+              style={{ color: accentColor, borderColor: `${accentColor}44` }}
             >
-              <Bell size={19} />
-            </button>
+              <Brain size={19} />
+            </span>
 
-            <div className="tek-user-avatar">
-              {(user?.name || "S").charAt(0).toUpperCase()}
-            </div>
-          </div>
-        </header>
-
-        <section className="tek-transaction-intro">
-          <div>
-            <div className="tek-intro-tag">
-              <Zap size={14} /> TEK SYSTEM CONTROL
-            </div>
-
-            <h2>
-              System <span>Configuration.</span>
-            </h2>
-
-            <p>
-              Customize your financial command center.
-              Manage your profile, preferences and system controls.
-            </p>
-          </div>
-
-          <div className="tek-intro-icon">
-            <SettingsIcon size={42} />
-          </div>
-        </section>
-
-        {loading && (
-          <div className="tek-settings-message">
-            <Database size={17} />
-            Loading settings from database...
-          </div>
-        )}
-
-        {savedMessage && (
-          <div className="tek-settings-message">
-            <ShieldCheck size={17} />
-            {savedMessage}
-          </div>
-        )}
-
-        <section className="tek-settings-layout">
-          <div className="tek-settings-main">
-            <div className="tek-settings-panel">
-              <div className="tek-settings-panel-heading">
-                <span className="tek-settings-panel-icon">
-                  <User size={19} />
-                </span>
-
-                <div>
-                  <h2>Profile configuration</h2>
-                  <p>Manage your personal account information</p>
-                </div>
-              </div>
-
-              <label>DISPLAY NAME</label>
-
-              <input
-                type="text"
-                value={profile.name}
-                onChange={(e) =>
-                  updateProfile("name", e.target.value)
-                }
-                placeholder="Enter your name"
-              />
-
-              <label>EMAIL ADDRESS</label>
-
-              <input
-                type="email"
-                value={profile.email}
-                onChange={(e) =>
-                  updateProfile("email", e.target.value)
-                }
-                placeholder="Enter your email"
-              />
-            </div>
-
-            <div className="tek-settings-panel">
-              <div className="tek-settings-panel-heading">
-                <span className="tek-settings-panel-icon">
-                  <Globe size={19} />
-                </span>
-
-                <div>
-                  <h2>Regional preferences</h2>
-                  <p>Configure your financial display preferences</p>
-                </div>
-              </div>
-
-              <label>DISPLAY CURRENCY</label>
-
-              <select
-                value={currency}
-                onChange={(e) =>
-                  updatePreference("currency", e.target.value)
-                }
-              >
-                <option value="INR">Indian Rupee (₹ INR)</option>
-                <option value="USD">US Dollar ($ USD)</option>
-                <option value="EUR">Euro (€ EUR)</option>
-                <option value="GBP">British Pound (£ GBP)</option>
-              </select>
-
-              <div className="tek-settings-info">
-                <Globe size={17} />
-
-                <span>
-                  Your selected currency updates the financial
-                  displays across LifeLedger. Existing amounts
-                  are not automatically converted.
-                </span>
-              </div>
-            </div>
-
-            <div className="tek-settings-panel">
-              <div className="tek-settings-panel-heading">
-                <span className="tek-settings-panel-icon">
-                  <Palette size={19} />
-                </span>
-
-                <div>
-                  <h2>Appearance</h2>
-                  <p>Choose your command center appearance</p>
-                </div>
-              </div>
-
-              <div className="tek-theme-options">
-                <button
-                  type="button"
-                  className={`tek-theme-option ${
-                    preferences.theme === "dark" ? "selected" : ""
-                  }`}
-                  onClick={() => updatePreference("theme", "dark")}
-                >
-                  <Moon size={21} />
-                  <span>TEK Dark</span>
-                  <small>Current command theme</small>
-                </button>
-
-                <button
-                  type="button"
-                  className={`tek-theme-option ${
-                    preferences.theme === "light" ? "selected" : ""
-                  }`}
-                  onClick={() => updatePreference("theme", "light")}
-                >
-                  <Sun size={21} />
-                  <span>Light Mode</span>
-                  <small>Preference selection</small>
-                </button>
-              </div>
+            <div>
+              <span className="bento-ml-badge" style={{ color: accentColor }}>
+                <Sparkles size={13} />
+                {curatedProfile?.confidence
+                  ? `ML Curated · ${curatedProfile.confidence}% match`
+                  : "Personalized Workspace"}
+              </span>
+              <h2>{curatedProfile?.archetypeName || lifestyleConfig.label}</h2>
+              <p>
+                {curatedProfile?.tagline ||
+                  "Take the 30-second Financial DNA Check so LifeLedger automatically tailors your dashboard widget, accent color, and categories."}
+              </p>
             </div>
           </div>
 
-          <div className="tek-settings-side">
-            <div className="tek-settings-panel">
-              <div className="tek-settings-panel-heading">
-                <span className="tek-settings-panel-icon">
-                  <Bell size={19} />
-                </span>
-
-                <div>
-                  <h2>Notifications</h2>
-                  <p>Control your system alerts</p>
-                </div>
-              </div>
-
-              <div className="tek-setting-row">
-                <div>
-                  <strong>All notifications</strong>
-                  <span>Master notification preference</span>
-                </div>
-
-                <Toggle
-                  checked={preferences.notifications}
-                  onChange={(value) =>
-                    updatePreference("notifications", value)
-                  }
-                />
-              </div>
-
-              <div className="tek-setting-row">
-                <div>
-                  <strong>Budget alerts</strong>
-                  <span>Budget threshold reminders</span>
-                </div>
-
-                <Toggle
-                  checked={preferences.budgetAlerts}
-                  onChange={(value) =>
-                    updatePreference("budgetAlerts", value)
-                  }
-                />
-              </div>
-
-              <div className="tek-setting-row">
-                <div>
-                  <strong>Goal reminders</strong>
-                  <span>Financial goal progress alerts</span>
-                </div>
-
-                <Toggle
-                  checked={preferences.goalAlerts}
-                  onChange={(value) =>
-                    updatePreference("goalAlerts", value)
-                  }
-                />
-              </div>
-
-              <div className="tek-setting-row">
-                <div>
-                  <strong>Weekly report</strong>
-                  <span>Weekly financial summary preference</span>
-                </div>
-
-                <Toggle
-                  checked={preferences.weeklyReport}
-                  onChange={(value) =>
-                    updatePreference("weeklyReport", value)
-                  }
-                />
-              </div>
-            </div>
-
-            <div className="tek-settings-panel tek-settings-security">
-              <div className="tek-settings-panel-heading">
-                <span className="tek-settings-panel-icon">
-                  <Database size={19} />
-                </span>
-
-                <div>
-                  <h2>Data management</h2>
-                  <p>Database configuration controls</p>
-                </div>
-              </div>
-
-              <div className="tek-settings-info-block">
-                <ShieldCheck size={22} />
-
-                <div>
-                  <strong>SQLite database active</strong>
-                  <span>
-                    Your profile and preferences are saved
-                    in the LifeLedger database.
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                className="tek-settings-reset"
-                onClick={resetSettings}
-                disabled={saving}
-              >
-                <RotateCcw size={16} />
-                Restore default settings
-              </button>
-            </div>
-
-            <div className="tek-settings-system-card">
-              <Smartphone size={21} />
-
-              <div>
-                <strong>LIFELEDGER v1.0</strong>
-                <span>TEK FINANCIAL SYSTEM</span>
-                <span className="tek-settings-online">
-                  ● ALL SYSTEMS OPERATIONAL
-                </span>
-              </div>
-            </div>
-
-            {/* COMMANDER SESSION AND LOGOUT */}
-            <div className="tek-settings-panel">
-              <div className="tek-settings-panel-heading">
-                <span className="tek-settings-panel-icon">
-                  <ShieldCheck size={19} />
-                </span>
-
-                <div>
-                  <h2>Commander Session</h2>
-                  <p>{user?.name || "Logged-in Commander"}</p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                className="tek-settings-logout"
-                onClick={handleLogout}
-              >
-                <LogOut size={17} />
-                LOG OUT OF LIFELEDGER
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <div className="tek-settings-save-row">
           <button
             type="button"
-            className="tek-settings-save"
-            onClick={saveSettings}
-            disabled={saving || loading}
+            className="bento-accent-btn"
+            onClick={() => navigate("/onboarding")}
           >
-            <Save size={17} />
-            {saving ? "Saving..." : "Save Configuration"}
+            {curatedProfile ? "Retake Financial DNA Quiz" : "Take Financial DNA Quiz"}{" "}
+            <ArrowRight size={15} />
           </button>
         </div>
 
-        <footer className="tek-footer">
-          <span>LIFELEDGER FINANCIAL SYSTEM</span>
-          <span>TEK DATABASE • CONFIGURATION ONLINE</span>
-        </footer>
-      </main>
-    </div>
+        {curatedProfile?.topTraits?.length > 0 && (
+          <div className="bento-ml-traits-grid">
+            {curatedProfile.topTraits.map((trait) => (
+              <div key={trait.key} className="bento-ml-trait-card">
+                <div className="survey-trait-top">
+                  <span>{trait.label}</span>
+                  <strong className="ll-tabular">{trait.score}%</strong>
+                </div>
+                <div className="bento-bar-track">
+                  <div
+                    className="bento-bar-fill"
+                    style={{ width: `${trait.score}%`, background: accentColor }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {curatedProfile && (
+          <div className="bento-ml-meta-row">
+            <span>
+              <Sliders size={14} /> Active dashboard widget:{" "}
+              <strong>{curatedProfile.focusWidgetLabel}</strong>
+            </span>
+            {curatedProfile.secondaryArchetype && (
+              <span>
+                Secondary tendency:{" "}
+                <strong>{curatedProfile.secondaryArchetype}</strong>
+              </span>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="tek-settings-layout">
+        <div className="tek-settings-main">
+          <div className="tek-settings-panel">
+            <div className="tek-settings-panel-heading">
+              <span className="tek-settings-panel-icon">
+                <User size={19} />
+              </span>
+
+              <div>
+                <h2>Profile configuration</h2>
+                <p>Manage your personal account information</p>
+              </div>
+            </div>
+
+            <label>DISPLAY NAME</label>
+            <input
+              type="text"
+              value={profile.name}
+              onChange={(e) => updateProfile("name", e.target.value)}
+              placeholder="Enter your name"
+            />
+
+            <label>EMAIL ADDRESS</label>
+            <input
+              type="email"
+              value={profile.email}
+              onChange={(e) => updateProfile("email", e.target.value)}
+              placeholder="Enter your email"
+            />
+          </div>
+
+          <div className="tek-settings-panel">
+            <div className="tek-settings-panel-heading">
+              <span className="tek-settings-panel-icon">
+                <Globe size={19} />
+              </span>
+
+              <div>
+                <h2>Regional preferences</h2>
+                <p>Configure your financial display currency</p>
+              </div>
+            </div>
+
+            <label>DISPLAY CURRENCY</label>
+            <select
+              value={currency}
+              onChange={(e) => updatePreference("currency", e.target.value)}
+            >
+              <option value="USD">US Dollar ($ USD)</option>
+              <option value="INR">Indian Rupee (₹ INR)</option>
+              <option value="EUR">Euro (€ EUR)</option>
+              <option value="GBP">British Pound (£ GBP)</option>
+            </select>
+
+            <div className="tek-settings-info">
+              <Globe size={17} />
+              <span>
+                Your selected currency updates financial displays across
+                LifeLedger. Existing amounts are not automatically converted.
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="tek-settings-side">
+          <div className="tek-settings-panel">
+            <div className="tek-settings-panel-heading">
+              <span className="tek-settings-panel-icon">
+                <Bell size={19} />
+              </span>
+
+              <div>
+                <h2>Notifications</h2>
+                <p>Control your live bell alerts and deadline reminders</p>
+              </div>
+            </div>
+
+            <div className="tek-setting-row">
+              <div>
+                <strong>All notifications</strong>
+                <span>Master toggle for alert bell notifications</span>
+              </div>
+
+              <SettingToggle
+                checked={preferences.notifications}
+                onChange={(value) => updatePreference("notifications", value)}
+              />
+            </div>
+
+            <div className="tek-setting-row">
+              <div>
+                <strong>Budget alerts</strong>
+                <span>Warn when spending reaches 80% or exceeds limits</span>
+              </div>
+
+              <SettingToggle
+                checked={preferences.budgetAlerts}
+                onChange={(value) => updatePreference("budgetAlerts", value)}
+              />
+            </div>
+
+            <div className="tek-setting-row">
+              <div>
+                <strong>Goal reminders</strong>
+                <span>Alert on upcoming (30-day) or overdue goal deadlines</span>
+              </div>
+
+              <SettingToggle
+                checked={preferences.goalAlerts}
+                onChange={(value) => updatePreference("goalAlerts", value)}
+              />
+            </div>
+          </div>
+
+          <div className="tek-settings-panel">
+            <div className="tek-settings-panel-heading">
+              <span className="tek-settings-panel-icon">
+                <ShieldCheck size={19} />
+              </span>
+
+              <div>
+                <h2>Account &amp; preferences</h2>
+                <p>{user?.name || "Signed-in account"}</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="tek-settings-reset"
+              onClick={() => setConfirmAction("reset")}
+              disabled={saving}
+              style={{ marginBottom: 12 }}
+            >
+              <RotateCcw size={16} />
+              Restore default preferences
+            </button>
+
+            <button
+              type="button"
+              className="tek-settings-logout"
+              onClick={() => setConfirmAction("logout")}
+            >
+              <LogOut size={17} />
+              Sign out
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div className="tek-settings-save-row">
+        <button
+          type="button"
+          className="tek-settings-save"
+          onClick={saveSettings}
+          disabled={saving || loading}
+        >
+          <Save size={17} />
+          {saving ? "Saving..." : "Save changes"}
+        </button>
+      </div>
+
+      <ConfirmModal
+        open={confirmAction === "reset"}
+        title="Restore Default Preferences"
+        message="Reset currency and notification preferences to defaults? Your account profile and financial records will not be changed."
+        confirmLabel="Restore Defaults"
+        loading={saving}
+        onConfirm={executeResetSettings}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      <ConfirmModal
+        open={confirmAction === "logout"}
+        title="Log Out"
+        message="Are you sure you want to log out of LifeLedger?"
+        confirmLabel="Log Out"
+        danger
+        onConfirm={executeLogout}
+        onCancel={() => setConfirmAction(null)}
+      />
+    </AppShell>
   );
 }
 

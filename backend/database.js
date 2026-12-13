@@ -1,9 +1,85 @@
-
-const Database = require("better-sqlite3");
+const { DatabaseSync } = require("node:sqlite");
 const path = require("path");
 
 const dbPath = path.join(__dirname, "lifeledger.db");
-const db = new Database(dbPath);
+
+let rawDb;
+try {
+  rawDb = new DatabaseSync(dbPath);
+} catch {
+  rawDb = new DatabaseSync(":memory:");
+}
+
+function normalizeSqliteError(error) {
+  if (
+    error &&
+    typeof error.message === "string" &&
+    error.message.includes("UNIQUE constraint failed")
+  ) {
+    error.code = "SQLITE_CONSTRAINT_UNIQUE";
+  }
+  return error;
+}
+
+function sanitizeParams(args) {
+  return args.map((value) => (value === undefined ? null : value));
+}
+
+const db = {
+  pragma(statement) {
+    rawDb.exec(`PRAGMA ${statement};`);
+  },
+  exec(sql) {
+    return rawDb.exec(sql);
+  },
+  prepare(sql) {
+    const stmt = rawDb.prepare(sql);
+    return {
+      get(...args) {
+        try {
+          return stmt.get(...sanitizeParams(args));
+        } catch (error) {
+          throw normalizeSqliteError(error);
+        }
+      },
+      all(...args) {
+        try {
+          return stmt.all(...sanitizeParams(args));
+        } catch (error) {
+          throw normalizeSqliteError(error);
+        }
+      },
+      run(...args) {
+        try {
+          const result = stmt.run(...sanitizeParams(args));
+          return {
+            changes: Number(result.changes ?? 0),
+            lastInsertRowid: Number(result.lastInsertRowid ?? 0),
+          };
+        } catch (error) {
+          throw normalizeSqliteError(error);
+        }
+      },
+    };
+  },
+  transaction(fn) {
+    return (...args) => {
+      rawDb.exec("BEGIN");
+      try {
+        const result = fn(...args);
+        rawDb.exec("COMMIT");
+        return result;
+      } catch (error) {
+        try {
+          rawDb.exec("ROLLBACK");
+        } catch {
+          // Ignore rollback errors if no active transaction
+        }
+        throw normalizeSqliteError(error);
+      }
+    };
+  },
+};
 
 db.pragma("foreign_keys = ON");
 
@@ -134,6 +210,36 @@ const migrateOwnership = db.transaction(() => {
   addUserOwnership("profiles");
   addUserOwnership("preferences");
 
+  // Ensure goals table supports persistent categories
+  const goalColumns = db.prepare("PRAGMA table_info(goals)").all();
+  if (!goalColumns.some((column) => column.name === "category")) {
+    db.exec(`
+      ALTER TABLE goals
+      ADD COLUMN category TEXT DEFAULT 'Savings'
+    `);
+  }
+
+  // Ensure preferences table supports lifestyle_mode, curated_profile, and survey_completed
+  const prefColumns = db.prepare("PRAGMA table_info(preferences)").all();
+  if (!prefColumns.some((column) => column.name === "lifestyle_mode")) {
+    db.exec(`
+      ALTER TABLE preferences
+      ADD COLUMN lifestyle_mode TEXT DEFAULT 'individual'
+    `);
+  }
+  if (!prefColumns.some((column) => column.name === "curated_profile")) {
+    db.exec(`
+      ALTER TABLE preferences
+      ADD COLUMN curated_profile TEXT
+    `);
+  }
+  if (!prefColumns.some((column) => column.name === "survey_completed")) {
+    db.exec(`
+      ALTER TABLE preferences
+      ADD COLUMN survey_completed INTEGER DEFAULT 0
+    `);
+  }
+
   // User-specific indexes
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_transactions_user_id
@@ -158,6 +264,60 @@ const migrateOwnership = db.transaction(() => {
 
 // Run all migrations as one transaction
 migrateOwnership();
+
+// APP CONFIG TABLE (stores runtime-generated config such as persistent JWT secret)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS app_config (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+`);
+
+// GROUP SPLIT MEMBERS TABLE (for Family & Bachelorette shared splits)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS group_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL,
+    avatar_color TEXT DEFAULT '#ff5226',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_group_members_user_id
+  ON group_members(user_id);
+`);
+
+// GROUP SPLIT EXPENSES TABLE
+db.exec(`
+  CREATE TABLE IF NOT EXISTS group_expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    title TEXT NOT NULL,
+    amount REAL NOT NULL,
+    paid_by_member_id INTEGER NOT NULL REFERENCES group_members(id) ON DELETE CASCADE,
+    split_member_ids TEXT NOT NULL,
+    category TEXT DEFAULT 'Shared',
+    date TEXT NOT NULL,
+    is_settlement INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_group_expenses_user_id
+  ON group_expenses(user_id);
+`);
+
+db.getOrCreateConfig = function getOrCreateConfig(key, generatorFn) {
+  const existing = db.prepare("SELECT value FROM app_config WHERE key = ?").get(key);
+  if (existing && existing.value) {
+    return existing.value;
+  }
+  const value = generatorFn();
+  db.prepare(
+    "INSERT OR IGNORE INTO app_config (key, value) VALUES (?, ?)"
+  ).run(key, value);
+  const saved = db.prepare("SELECT value FROM app_config WHERE key = ?").get(key);
+  return saved ? saved.value : value;
+};
 
 console.log("USER OWNERSHIP MIGRATIONS COMPLETED");
 console.log("LIFELEDGER DATABASE CONNECTED");

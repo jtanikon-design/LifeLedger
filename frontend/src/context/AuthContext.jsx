@@ -34,7 +34,10 @@ export function AuthProvider({ children }) {
           JSON.stringify(response.data.user)
         );
       } catch (error) {
-        console.error("Session verification failed:", error);
+        const status = error?.response?.status;
+        if (status !== 401 && status !== 403) {
+          console.error("Session verification failed:", error);
+        }
 
         localStorage.removeItem("lifeledger-token");
         localStorage.removeItem("lifeledger-user");
@@ -66,11 +69,12 @@ export function AuthProvider({ children }) {
   };
 
   // REGISTER
-  const register = async (name, email, password) => {
+  const register = async (name, email, password, lifestyleMode = "individual") => {
     const response = await API.post("/auth/register", {
       name,
       email,
       password,
+      lifestyleMode,
     });
 
     const { token, user } = response.data;
@@ -83,10 +87,45 @@ export function AuthProvider({ children }) {
     return user;
   };
 
+  // 1-CLICK LIVE DEMO LOGIN
+  const loginDemo = async (lifestyleMode = "individual") => {
+    const response = await API.post("/auth/demo", { lifestyleMode });
+    const { token, user: demoUser } = response.data;
+
+    localStorage.setItem("lifeledger-token", token);
+    localStorage.setItem("lifeledger-user", JSON.stringify(demoUser));
+
+    setUser(demoUser);
+    return demoUser;
+  };
+
+  // UPDATE CURRENT USER SESSION
+  const updateUser = (updatedUser, newToken) => {
+    setUser((previous) => {
+      const merged = {
+        ...(previous || {}),
+        ...updatedUser,
+      };
+      localStorage.setItem("lifeledger-user", JSON.stringify(merged));
+      return merged;
+    });
+
+    if (newToken) {
+      localStorage.setItem("lifeledger-token", newToken);
+    }
+  };
+
   // LOGOUT
   const logout = () => {
+    const currentUserId = user?.id;
     localStorage.removeItem("lifeledger-token");
     localStorage.removeItem("lifeledger-user");
+    if (currentUserId) {
+      localStorage.removeItem(`lifeledger-user-${currentUserId}-transactions`);
+      localStorage.removeItem(`lifeledger-user-${currentUserId}-budgets`);
+      localStorage.removeItem(`lifeledger-user-${currentUserId}-goals`);
+      localStorage.removeItem(`lifeledger-user-${currentUserId}-preferences`);
+    }
 
     setUser(null);
   };
@@ -95,7 +134,9 @@ export function AuthProvider({ children }) {
     user,
     loading,
     login,
+    loginDemo,
     register,
+    updateUser,
     logout,
     isAuthenticated: Boolean(user),
   };
@@ -107,6 +148,7 @@ export function AuthProvider({ children }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const context = useContext(AuthContext);
 
