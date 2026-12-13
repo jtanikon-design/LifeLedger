@@ -2,8 +2,8 @@ LifeLedger
 
 # LifeLedger
 
-🚀 **Live Website:** [![Live Demo](https://img.shields.io/badge/Live-Demo-brightgreen?style=for-the-badge)](https://lifeledger-1-361h.onrender.com/)
-Personal Finance Management Platform
+🚀 **Live Website:** (https://lifeledger-1-361h.onrender.com/)
+A personal finance management platform designed to track transactions, manage budgets, monitor financial goals, and analyze financial health.
 
 Take control of your finances. Understand your spending. Make smarter financial decisions.
 
