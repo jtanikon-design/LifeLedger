@@ -16,6 +16,9 @@ const {
 
 const router = express.Router();
 
+const PRIMARY_MODEL = "gemini-4-hydrogen";
+const FALLBACK_MODEL = "gemini-3.5-flash-lite";
+
 const ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
   "image/jpg",
@@ -82,6 +85,62 @@ async function createGeminiClient(options = {}) {
   return { ai, Type, ThinkingLevel };
 }
 
+function isTransientError(err) {
+  const status = Number(err?.status || err?.response?.status) || 0;
+  const msg = String(err?.message || "").toLowerCase();
+  if ([503, 429, 504, 408].includes(status)) return true;
+  if (
+    msg.includes("unavailable") ||
+    msg.includes("rate limit") ||
+    msg.includes("quota") ||
+    msg.includes("resource exhausted") ||
+    msg.includes("overloaded") ||
+    msg.includes("high demand") ||
+    msg.includes("timeout") ||
+    msg.includes("etimedout")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function generateContentWithRetryAndFallback(ai, requestParams) {
+  const modelsToTry = [PRIMARY_MODEL, FALLBACK_MODEL];
+  let lastError = null;
+
+  for (const modelName of modelsToTry) {
+    let attempts = 0;
+    const maxRetries = modelName === PRIMARY_MODEL ? 2 : 1;
+
+    while (attempts <= maxRetries) {
+      try {
+        const response = await ai.models.generateContent({
+          ...requestParams,
+          model: modelName,
+        });
+        return response;
+      } catch (err) {
+        lastError = err;
+        attempts++;
+        if (!isTransientError(err) || attempts > maxRetries) {
+          break;
+        }
+        const delay = Math.pow(2, attempts - 1) * 1000;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+
+    if (modelName === PRIMARY_MODEL && isTransientError(lastError)) {
+      console.warn(`Primary model ${PRIMARY_MODEL} encountered transient error. Falling back to ${FALLBACK_MODEL}...`);
+      continue;
+    } else {
+      break;
+    }
+  }
+
+  throw lastError;
+}
+
 function handleGeminiError(error, res, fallbackMessage) {
   const status = Number(error?.status) || 500;
   if (error?.isMissingKey || status === 503) {
@@ -101,10 +160,10 @@ function handleGeminiError(error, res, fallbackMessage) {
         "AI API key was rejected. Please check your server configuration.",
     });
   }
-  if (status === 429) {
+  if (status === 429 || isTransientError(error)) {
     return res.status(429).json({
       success: false,
-      message: "AI rate limit reached. Please try again in a moment.",
+      message: "AI service is currently experiencing high demand. Please try again in a moment.",
     });
   }
   return res.status(500).json({
@@ -331,8 +390,7 @@ If the date is missing or unreadable on the receipt, use "${todayIso}".
 Return the final grand total paid (after tax/tip) as a positive number.
 Keep the title short and readable (e.g., merchant name like "Starbucks Coffee" or "Whole Foods Market").`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
+    const response = await generateContentWithRetryAndFallback(ai, {
       contents: {
         parts: [
           {
@@ -444,8 +502,7 @@ Set type to "income" if money was received/credited/earned/paid to the user; oth
 If no clear monetary amount is mentioned, set amount to 0.
 Keep the title clean and concise.`;
 
-  const response = await ai.models.generateContent({
-    model: "gemini-4-hydrogen",
+  const response = await generateContentWithRetryAndFallback(ai, {
     contents: prompt,
     config: {
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -522,11 +579,7 @@ router.post("/parse-text", aiScanLimiter, async (req, res) => {
 
     return res.json({ success: true, extracted });
   } catch (error) {
-    return handleGeminiError(
-      error,
-      res,
-      "Unable to parse that text right now. Please try again."
-    );
+    return handleGeminiError(error, res, "Unable to parse that text right now. Please try again.");
   }
 });
 
@@ -570,17 +623,31 @@ router.post("/transcribe-voice", aiScanLimiter, async (req, res) => {
     });
     const { ai, Type, ThinkingLevel } = await createGeminiClient();
 
-    const transcribeRes = await transcribeAi.models.generateContent({
-      model: "gemini-3.5-transcribe",
-      contents: {
-        parts: [
-          { inlineData: { mimeType: safeMime, data: cleanedBase64 } },
-          {
-            text: "Transcribe this spoken personal finance transaction accurately into plain text.",
-          },
-        ],
-      },
-    });
+    let transcribeRes;
+    try {
+      transcribeRes = await transcribeAi.models.generateContent({
+        model: "gemini-3.5-transcribe",
+        contents: {
+          parts: [
+            { inlineData: { mimeType: safeMime, data: cleanedBase64 } },
+            {
+              text: "Transcribe this spoken personal finance transaction accurately into plain text.",
+            },
+          ],
+        },
+      });
+    } catch (transcribeErr) {
+      console.error("Transcribe model error:", transcribeErr);
+      // Fallback transcription attempt with gemini-3.5-flash-lite if transcribe model overloaded
+      transcribeRes = await generateContentWithRetryAndFallback(ai, {
+        contents: {
+          parts: [
+            { inlineData: { mimeType: safeMime, data: cleanedBase64 } },
+            { text: "Transcribe this spoken personal finance transaction accurately into plain text." },
+          ],
+        },
+      });
+    }
 
     const transcript = String(transcribeRes.text || "")
       .replace(/\s+/g, " ")
@@ -662,49 +729,81 @@ ${JSON.stringify(context)}`;
           }))
       : [];
 
-    const chat = ai.chats.create({
-      model: "gemini-4-hydrogen",
-      history: sanitizedHistory,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            summary: { type: Type.STRING },
-            findings: {
-              type: Type.ARRAY,
-              items: {
+    const modelsToTry = [PRIMARY_MODEL, FALLBACK_MODEL];
+    let lastError = null;
+    let response = null;
+
+    for (const modelName of modelsToTry) {
+      let attempts = 0;
+      const maxRetries = modelName === PRIMARY_MODEL ? 2 : 1;
+
+      while (attempts <= maxRetries) {
+        try {
+          const chat = ai.chats.create({
+            model: modelName,
+            history: sanitizedHistory,
+            config: {
+              systemInstruction,
+              thinkingConfig: modelName === PRIMARY_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined,
+              responseMimeType: "application/json",
+              responseSchema: {
                 type: Type.OBJECT,
                 properties: {
-                  title: { type: Type.STRING },
-                  metric: { type: Type.STRING },
-                  severity: { type: Type.STRING },
-                  detail: { type: Type.STRING },
+                  summary: { type: Type.STRING },
+                  findings: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        title: { type: Type.STRING },
+                        metric: { type: Type.STRING },
+                        severity: { type: Type.STRING },
+                        detail: { type: Type.STRING },
+                      },
+                      required: ["title", "metric", "severity", "detail"],
+                    },
+                  },
+                  actionSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  quickLinkLabel: { type: Type.STRING },
+                  quickLinkRoute: { type: Type.STRING },
+                  followUps: { type: Type.ARRAY, items: { type: Type.STRING } },
                 },
-                required: ["title", "metric", "severity", "detail"],
+                required: ["summary", "findings", "actionSteps", "followUps"],
               },
             },
-            actionSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
-            quickLinkLabel: { type: Type.STRING },
-            quickLinkRoute: { type: Type.STRING },
-            followUps: { type: Type.ARRAY, items: { type: Type.STRING } },
-          },
-          required: ["summary", "findings", "actionSteps", "followUps"],
-        },
-      },
-    });
+          });
 
-    const response = await chat.sendMessage({ message: message.trim() });
-    const rawText = (response.text || "").trim();
-    if (!rawText) {
-      return res.status(502).json({
-        success: false,
-        message: "AI Coach returned an empty response.",
-      });
+          response = await chat.sendMessage({ message: message.trim() });
+          if (response && response.text) {
+            break;
+          }
+        } catch (err) {
+          lastError = err;
+          attempts++;
+          if (!isTransientError(err) || attempts > maxRetries) {
+            break;
+          }
+          const delay = Math.pow(2, attempts - 1) * 1000;
+          await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+      }
+
+      if (response && response.text) {
+        break;
+      }
+      if (modelName === PRIMARY_MODEL && isTransientError(lastError)) {
+        console.warn(`Primary chat model ${PRIMARY_MODEL} encountered transient error. Falling back to ${FALLBACK_MODEL}...`);
+        continue;
+      } else {
+        break;
+      }
     }
 
+    if (!response || !response.text) {
+      throw lastError || new Error("AI Coach returned an empty response.");
+    }
+
+    const rawText = (response.text || "").trim();
     let parsed;
     try {
       parsed = JSON.parse(rawText);

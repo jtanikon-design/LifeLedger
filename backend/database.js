@@ -29,19 +29,18 @@ async function connectDatabase() {
     });
     console.log("LifeLedger connected to MongoDB successfully");
   } catch (error) {
-    console.error("MongoDB connection error:", error.message);
     if (isProduction) {
+      console.error("MongoDB Atlas connection error:", error.message);
       console.error("FATAL: Strict mode enabled in production. Terminating startup.");
       throw error;
     } else {
-      console.warn("Atlas connection failed (likely due to IP whitelisting). Falling back to local MongoMemoryServer for preview environment...");
       try {
         const mongoServer = await MongoMemoryServer.create();
         const fallbackUri = mongoServer.getUri();
         await mongoose.connect(fallbackUri, {
           serverSelectionTimeoutMS: 5000,
         });
-        console.log("LifeLedger connected to fallback MongoMemoryServer successfully");
+        console.log("LifeLedger connected to local MongoMemoryServer successfully");
       } catch (fallbackError) {
         console.error("Fallback MongoMemoryServer connection error:", fallbackError.message);
         throw fallbackError;
