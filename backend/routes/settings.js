@@ -25,6 +25,7 @@ const defaultPreferences = {
   weekly_report: false,
   curated_profile: null,
   survey_completed: false,
+  language: "en-IN",
 };
 
 const allowedLifestyleModes = ["individual", "student", "family", "bachelorette"];
@@ -130,6 +131,7 @@ function formatPreferences(preferences) {
     curated_profile: curatedProfile,
     curatedProfile: curatedProfile,
     survey_completed: Boolean(preferences.survey_completed),
+    language: preferences.language || "en-IN",
   };
 }
 
@@ -258,10 +260,12 @@ router.put("/preferences", async (req, res) => {
       budgetAlerts = true,
       goalAlerts = true,
       weeklyReport = false,
+      language = "en-IN",
     } = req.body || {};
 
     const allowedCurrencies = ["INR", "USD", "EUR", "GBP"];
     const allowedThemes = ["dark", "light"];
+    const allowedLanguages = ["en-IN", "te-IN", "hi-IN"];
 
     if (
       typeof currency !== "string" ||
@@ -270,6 +274,8 @@ router.put("/preferences", async (req, res) => {
       !allowedThemes.includes(theme) ||
       typeof lifestyleMode !== "string" ||
       !allowedLifestyleModes.includes(lifestyleMode) ||
+      typeof language !== "string" ||
+      !allowedLanguages.includes(language) ||
       typeof notifications !== "boolean" ||
       typeof budgetAlerts !== "boolean" ||
       typeof goalAlerts !== "boolean" ||
@@ -299,6 +305,7 @@ router.put("/preferences", async (req, res) => {
         budget_alerts: budgetAlerts,
         goal_alerts: goalAlerts,
         weekly_report: weeklyReport,
+        language,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     ).lean();

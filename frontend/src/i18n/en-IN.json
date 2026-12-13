@@ -1,0 +1,102 @@
+{
+  "nav": {
+    "dashboard": "Dashboard",
+    "transactions": "Transactions",
+    "budgets": "Budgets",
+    "goals": "Goals",
+    "splits": "Splits",
+    "analytics": "Analytics",
+    "coach": "AI Coach",
+    "settings": "Settings",
+    "onboarding": "Onboarding"
+  },
+  "dashboard": {
+    "welcomeBack": "Welcome back",
+    "netBalance": "Net Balance",
+    "income": "Income",
+    "expenses": "Expenses",
+    "savingsRate": "Savings Rate",
+    "monthlyOverview": "Monthly Overview",
+    "recentTransactions": "Recent Transactions",
+    "quickActions": "Quick Actions",
+    "viewAll": "View All"
+  },
+  "transactions": {
+    "title": "Transactions",
+    "subtitle": "Log inflows and expenses, scan receipts, speak entries, or import bank CSVs.",
+    "addTransaction": "Add Transaction",
+    "searchPlaceholder": "Search transactions...",
+    "filterAll": "All Types",
+    "filterIncome": "Income",
+    "filterExpense": "Expense",
+    "amount": "Amount",
+    "category": "Category",
+    "date": "Date",
+    "actions": "Actions",
+    "save": "Save Transaction",
+    "cancel": "Cancel"
+  },
+  "budgets": {
+    "title": "Budgets",
+    "subtitle": "Track spending limits and get notified when you near category thresholds.",
+    "addBudget": "Add Budget",
+    "limit": "Limit",
+    "spent": "Spent",
+    "remaining": "Remaining",
+    "save": "Save Budget"
+  },
+  "goals": {
+    "title": "Savings Goals",
+    "subtitle": "Set targets for emergencies, purchases, and long-term milestones.",
+    "addGoal": "Add Goal",
+    "target": "Target",
+    "saved": "Saved",
+    "deadline": "Deadline",
+    "contribute": "Contribute",
+    "save": "Save Goal"
+  },
+  "splits": {
+    "title": "Group Splits",
+    "subtitle": "Manage shared expenses, room rent, trips, and settle debts seamlessly.",
+    "addGroup": "New Group",
+    "addMember": "Add Member",
+    "addExpense": "Add Expense",
+    "settle": "Settle Up",
+    "totalSharedSpend": "Total Shared Spend"
+  },
+  "analytics": {
+    "title": "Analytics & Insights",
+    "subtitle": "Deep dive into your spending patterns, cash flow trends, and financial health.",
+    "financialHealthScore": "Financial Health Score",
+    "spendingByCategory": "Spending by Category"
+  },
+  "coach": {
+    "title": "TEK Intelligence AI Coach",
+    "subtitle": "Your personal financial advisor grounded in your live financial data.",
+    "placeholder": "Ask anything about your money...",
+    "send": "Send",
+    "quickStarters": "Quick Questions"
+  },
+  "settings": {
+    "title": "Account Settings",
+    "subtitle": "Manage your profile preferences, currency, and display language.",
+    "profile": "Profile Settings",
+    "name": "Full Name",
+    "email": "Email Address",
+    "currency": "Currency Preference",
+    "language": "Display Language",
+    "saveChanges": "Save Changes",
+    "logout": "Log Out"
+  },
+  "common": {
+    "loading": "Loading...",
+    "success": "Success",
+    "error": "Error",
+    "save": "Save",
+    "delete": "Delete",
+    "edit": "Edit",
+    "close": "Close",
+    "back": "Back",
+    "confirm": "Confirm"
+  }
+}

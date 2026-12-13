@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
 import API from "../services/api";
 import AppShell from "../components/AppShell";
 import ConfirmModal from "../components/ConfirmModal";
@@ -209,6 +210,7 @@ function Transactions() {
     lifestyleConfig,
     showToast,
   } = useFinance();
+  const { language } = useLanguage();
 
   const defaultCategory =
     lifestyleConfig.transactionCategories[3] ||
@@ -717,6 +719,7 @@ function Transactions() {
       const res = await API.post("/coach/parse-text", {
         text: cleaned,
         categories: lifestyleConfig.transactionCategories,
+        language,
       });
 
       if (res.data?.success && res.data.extracted) {
@@ -757,6 +760,7 @@ function Transactions() {
         audioBase64: dataUrl,
         mimeType: mimeType || blob.type || "audio/webm",
         categories: lifestyleConfig.transactionCategories,
+        language,
       });
 
       if (!res.data?.success) {
@@ -766,13 +770,19 @@ function Transactions() {
       const transcript = res.data.transcript || "";
       const ext = res.data.extracted;
 
-      if (ext && ext.amount !== "" && Number(ext.amount) > 0) {
+      if (
+        !res.data.needsClarification &&
+        ext &&
+        ext.amount !== "" &&
+        Number(ext.amount) > 0
+      ) {
         setSmartText("");
         applyExtractedTransaction(ext, `Heard: "${transcript}"`);
       } else if (transcript) {
         setSmartText(transcript);
         setSmartError(
-          "Transcribed your voice above. Add an amount if missing, then click Smart Fill."
+          res.data.message ||
+            "Transcribed your voice above. Add an amount if missing, then click Smart Fill."
         );
         showToast("Voice converted to text.", "info");
       } else {

@@ -484,23 +484,105 @@ function normalizeAllowedCategories(categories) {
       ];
 }
 
+const MULTILINGUAL_TRANSCRIPTION_PROMPT = `Transcribe this spoken personal finance transaction accurately into plain text.
+
+Supported languages and mixed-speech styles:
+- English
+- Telugu (తెలుగు)
+- Hindi (हिन्दी)
+- Hinglish (Hindi-English mixed speech)
+- Teluglish (Telugu-English mixed speech)
+
+Strict rules:
+1. Transcribe the speaker's actual words in their original language and script (use Telugu script for Telugu, Devanagari script for Hindi, Latin script for English, and natural mixed script for Hinglish/Teluglish).
+2. Do NOT automatically translate Telugu or Hindi speech into English.
+3. Preserve all spoken numbers, Indian numbering words (hundred/వందలు/सौ, thousand/వేలు/हज़ार, lakh/లక్షలు/लाख, crore/కోట్లు/करोड़), and currency expressions (rupees/రూపాయలు/रुपये, ₹, Rs) accurately as spoken.
+4. Do NOT omit words that affect transaction meaning, including item or merchant names, payment methods (UPI, cash, PhonePe, Paytm, GPay, card), dates or relative dates, and income/expense action words.
+5. Do NOT invent, guess, or add missing information that was not spoken.
+6. Return ONLY the plain-text transcript with no labels, prefixes, or commentary. If no intelligible speech is present, return an empty string.`;
+
+const SUPPORTED_OUTPUT_LANGUAGES = Object.freeze({
+  "en-IN": {
+    code: "en-IN",
+    label: "English",
+    scriptInstruction: "clean, concise natural English (Latin script)",
+    examples: '"Vegetables", "Groceries", "Petrol", "Monthly Salary", "Auto Fare"',
+    fallbackTitle: "Quick Entry",
+  },
+  "te-IN": {
+    code: "te-IN",
+    label: "Telugu (తెలుగు)",
+    scriptInstruction: "natural, everyday Telugu written in Telugu script (తెలుగు)",
+    examples: '"కూరగాయలు", "కిరాణా సరుకులు", "పెట్రోల్", "జీతం", "ఆటో ఛార్జీ"',
+    fallbackTitle: "త్వరిత నమోదు",
+  },
+  "hi-IN": {
+    code: "hi-IN",
+    label: "Hindi (हिन्दी)",
+    scriptInstruction: "natural, everyday Hindi written in Devanagari script (हिन्दी)",
+    examples: '"सब्ज़ियाँ", "किराना", "पेट्रोल", "सैलरी", "ऑटो किराया"',
+    fallbackTitle: "त्वरित प्रविष्टि",
+  },
+});
+
+function normalizeOutputLanguage(language) {
+  if (typeof language === "string") {
+    const trimmed = language.trim();
+    if (Object.prototype.hasOwnProperty.call(SUPPORTED_OUTPUT_LANGUAGES, trimmed)) {
+      return trimmed;
+    }
+  }
+  return "en-IN";
+}
+
 async function extractTransactionFromText({
   ai,
   Type,
   ThinkingLevel,
   text,
   allowedCategories,
+  outputLanguage = "en-IN",
 }) {
   const todayIso = new Date().toISOString().slice(0, 10);
+  const originalText = text.trim();
+  const safeLanguage = normalizeOutputLanguage(outputLanguage);
+  const langSpec = SUPPORTED_OUTPUT_LANGUAGES[safeLanguage];
+  const otherCategory =
+    allowedCategories.find((c) => c.toLowerCase() === "other") ||
+    allowedCategories[allowedCategories.length - 1] ||
+    "Other";
 
-  const prompt = `Extract a single personal finance transaction from this user message, voice transcript, or bank/UPI alert:
-"${text.trim()}"
+  const prompt = `Extract a single personal finance transaction from this user message, multilingual voice transcript, or bank/UPI alert:
+"${originalText}"
 
-Today's date is ${todayIso}. Resolve relative dates like "yesterday", "today", or "last Friday" into YYYY-MM-DD format.
-Choose the single best category strictly from: ${allowedCategories.join(", ")}.
-Set type to "income" if money was received/credited/earned/paid to the user; otherwise "expense".
-If no clear monetary amount is mentioned, set amount to 0.
-Keep the title clean and concise.`;
+Language & regional understanding:
+- Understand English, Telugu (తెలుగు), Hindi (हिन्दी), Hinglish (Hindi-English mixed), and Teluglish (Telugu-English mixed) descriptions, regardless of the requested output language.
+- Accurately parse spoken number words and Indian numbering formats into a standard numeric amount:
+  - Currency words: rupees, Rs, ₹, రూపాయలు, रुपये / रुपए.
+  - Hundreds (వంద/వందలు, सौ, sau), thousands (వెయ్యి/వేలు, हज़ार/हजार, hazaar, k), lakhs (1 lakh = 100000; లక్ష/లక్షలు, लाख), and crores (1 crore = 10000000; కోటి/కోట్లు, करोड़).
+  - Common Indian spoken/fractional amounts: "ఐదు వందలు" / "पाँच सौ" / "paanch sau" = 500; "పదిహేను వందలు" / "వెయ్యి ఐదు వందలు" / "पंद्रह सौ" / "डेढ़ हज़ार" / "dedh hazaar" = 1500; "పది వేలు" / "दस हज़ार" / "das hazaar" = 10000; "ఒకటిన్నర లక్ష" / "ఒక లక్ష యాభై వేలు" / "डेढ़ लाख" / "dedh lakh" / "1.5 lakh" = 150000; "ढाई लाख" / "రెండున్నర లక్షలు" = 250000; "सवा लाख" = 125000.
+- Understand income versus expense expressions across languages:
+  - Set type to "income" ONLY if money was received, credited, earned, refunded, or paid to the user (e.g., salary, freelance, bonus, refund, జీతం/శాలరీ వచ్చింది, జమ అయింది, డబ్బులు వచ్చాయి, सैलरी आई, तनख्वाह मिली, पैसे मिले, क्रेडिट हुए, vachindi, mila, aaya).
+  - Otherwise set type to "expense" (e.g., spent, paid, bought, debited, sent, ఖర్చు పెట్టాను, కొన్నాను, చెల్లించాను, కట్టాను, खर्च किए, खरीदा, दिए, पे किया, kharch kiya, pettanu, konnanu).
+- Today's date is ${todayIso}. Resolve explicit and relative dates into YYYY-MM-DD format:
+  - English: today, yesterday, day before yesterday, last Friday, etc.
+  - Telugu/Teluglish: ఈరోజు / ఇవాళ / ee roju (today), నిన్న / ninna (yesterday), మొన్న / monna (2 days ago).
+  - Hindi/Hinglish: आज / aaj (today), कल / kal (yesterday in past-tense transaction context), परसों / parso (2 days ago).
+- Understand regional descriptions of common spending categories and payment methods (UPI, cash/నగదు/कैश, PhonePe/ఫోన్‌పే/फोनपे, Paytm/పేటీఎం/पेटीएम, GPay, card):
+  - Map the "category" field strictly to one of these exact standardized strings (do NOT translate the category value): ${allowedCategories.join(", ")}.
+  - Examples: కూరగాయలు/సరుకులు/కిరాణా/सब्ज़ी/किराना/राशन -> Groceries (or Food / Food & Dining if Groceries is not available); పెట్రోల్/డీజిల్/ఆటో/క్యాబ్/पेट्रोल/डीज़ल/ऑटो/कैब -> Transport; కరెంట్ బిల్లు/రీఛార్జ్/గ్యాస్/అద్దె/बिजली बिल/रिचार्ज/गैस/किराया -> Bills & Utilities (or Bills); మందులు/డాక్టర్/ఆసుపత్రి/दवाई/डॉक्टर/अस्पताल -> Health; జీతం/శాలరీ/सैलरी/तनख्वाह/वेतन -> Salary.
+  - If the category is unclear or does not reasonably match any specific category in the list, choose "${otherCategory}".
+
+Strict safety & output language rules:
+1. NEVER guess, estimate, average, or invent an unclear or ambiguous amount.
+2. If no single exact monetary amount is clearly stated (e.g., amount is missing, vague like "some money"/"కొంచెం డబ్బు"/"थोड़े पैसे", or a range/approximation like "200 or 300"/"రెండు మూడు వందలు"/"दो तीन सौ"/"around 400-500"), set amount to 0.
+3. Do NOT mistake item quantities (e.g., "2 kg", "3 packs"), dates, or reference numbers for the monetary amount.
+4. Transaction title output language (${langSpec.code} — ${langSpec.label}):
+   - Write the "title" field cleanly and concisely in ${langSpec.scriptInstruction} (examples: ${langSpec.examples}), regardless of the input language.
+   - Translate generic transaction descriptions accurately and naturally into ${langSpec.label} without altering the financial meaning or inventing details.
+   - Do NOT unnecessarily translate merchant names, brand names, or proper nouns (e.g., Uber, Reliance Fresh, Starbucks, Swiggy, Zomato, PhonePe, Paytm, or person names like Ramesh); keep proper nouns intact while translating generic item/expense descriptions naturally into ${langSpec.label}.
+   - Never invent a title that is not supported by the input.
+5. Keep the note field as the original input text verbatim without translating it.`;
 
   const response = await generateContentWithRetryAndFallback(ai, {
     contents: prompt,
@@ -534,12 +616,10 @@ Keep the title clean and concise.`;
   const matchedCategory =
     allowedCategories.find(
       (c) => c.toLowerCase() === String(parsed.category || "").toLowerCase()
-    ) ||
-    allowedCategories[0] ||
-    "Other";
+    ) || otherCategory;
 
   return {
-    title: String(parsed.title || "Quick Entry").trim().slice(0, 140),
+    title: String(parsed.title || langSpec.fallbackTitle).trim().slice(0, 140),
     amount:
       Number.isFinite(cleanAmount) && cleanAmount > 0
         ? Number(cleanAmount.toFixed(2))
@@ -547,15 +627,13 @@ Keep the title clean and concise.`;
     category: matchedCategory,
     date: validDate,
     type: cleanType,
-    note: String(
-      parsed.note || `Parsed from "${text.trim().slice(0, 60)}"`
-    ).slice(0, 200),
+    note: originalText.slice(0, 200),
   };
 }
 
 router.post("/parse-text", aiScanLimiter, async (req, res) => {
   try {
-    const { text, categories } = req.body || {};
+    const { text, categories, language } = req.body || {};
     if (
       typeof text !== "string" ||
       !text.trim() ||
@@ -568,6 +646,7 @@ router.post("/parse-text", aiScanLimiter, async (req, res) => {
     }
 
     const allowedCategories = normalizeAllowedCategories(categories);
+    const outputLanguage = normalizeOutputLanguage(language);
     const { ai, Type, ThinkingLevel } = await createGeminiClient();
     const extracted = await extractTransactionFromText({
       ai,
@@ -575,7 +654,18 @@ router.post("/parse-text", aiScanLimiter, async (req, res) => {
       ThinkingLevel,
       text,
       allowedCategories,
+      outputLanguage,
     });
+
+    if (!extracted.amount) {
+      return res.status(422).json({
+        success: false,
+        needsClarification: true,
+        message:
+          "Could not reliably extract a clear transaction amount. Please specify the exact amount and try again.",
+        extracted,
+      });
+    }
 
     return res.json({ success: true, extracted });
   } catch (error) {
@@ -585,7 +675,7 @@ router.post("/parse-text", aiScanLimiter, async (req, res) => {
 
 router.post("/transcribe-voice", aiScanLimiter, async (req, res) => {
   try {
-    const { audioBase64, mimeType, categories } = req.body || {};
+    const { audioBase64, mimeType, categories, language } = req.body || {};
 
     if (typeof audioBase64 !== "string" || !audioBase64.trim()) {
       return res
@@ -618,6 +708,7 @@ router.post("/transcribe-voice", aiScanLimiter, async (req, res) => {
     }
 
     const allowedCategories = normalizeAllowedCategories(categories);
+    const outputLanguage = normalizeOutputLanguage(language);
     const { ai: transcribeAi } = await createGeminiClient({
       apiVersion: "v1beta",
     });
@@ -631,19 +722,19 @@ router.post("/transcribe-voice", aiScanLimiter, async (req, res) => {
           parts: [
             { inlineData: { mimeType: safeMime, data: cleanedBase64 } },
             {
-              text: "Transcribe this spoken personal finance transaction accurately into plain text.",
+              text: MULTILINGUAL_TRANSCRIPTION_PROMPT,
             },
           ],
         },
       });
     } catch (transcribeErr) {
       console.error("Transcribe model error:", transcribeErr);
-      // Fallback transcription attempt with gemini-3.5-flash-lite if transcribe model overloaded
+      // Fallback transcription attempt with PRIMARY_MODEL -> FALLBACK_MODEL if transcribe model overloaded
       transcribeRes = await generateContentWithRetryAndFallback(ai, {
         contents: {
           parts: [
             { inlineData: { mimeType: safeMime, data: cleanedBase64 } },
-            { text: "Transcribe this spoken personal finance transaction accurately into plain text." },
+            { text: MULTILINGUAL_TRANSCRIPTION_PROMPT },
           ],
         },
       });
@@ -667,13 +758,26 @@ router.post("/transcribe-voice", aiScanLimiter, async (req, res) => {
         ThinkingLevel,
         text: transcript,
         allowedCategories,
+        outputLanguage,
       });
-      extracted.note = `Voice: "${transcript.slice(0, 110)}"`;
+      extracted.note = `Voice: "${transcript.slice(0, 180)}"`;
     } catch {
       extracted = null;
     }
 
-    return res.json({ success: true, transcript, extracted });
+    const needsClarification = !extracted || !extracted.amount;
+    return res.json({
+      success: true,
+      transcript,
+      extracted,
+      ...(needsClarification
+        ? {
+            needsClarification: true,
+            message:
+              "Could not reliably extract a clear transaction amount. Please clarify the exact amount before saving.",
+          }
+        : {}),
+    });
   } catch (error) {
     return handleGeminiError(
       error,

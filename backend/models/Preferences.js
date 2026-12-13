@@ -11,6 +11,7 @@ const preferencesSchema = new mongoose.Schema({
   weekly_report: { type: Boolean, default: false },
   curated_profile: { type: mongoose.Schema.Types.Mixed, default: null },
   survey_completed: { type: Boolean, default: false },
+  language: { type: String, default: "en-IN", enum: ["en-IN", "te-IN", "hi-IN"] },
 });
 
 preferencesSchema.index({ user_id: 1 }, { unique: true });

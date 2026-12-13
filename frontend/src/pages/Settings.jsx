@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useFinance } from "../context/FinanceContext";
 import { useAuth } from "../context/AuthContext";
+import { useLanguage } from "../context/LanguageContext";
 import API from "../services/api";
 import AppShell from "../components/AppShell";
 import ConfirmModal from "../components/ConfirmModal";
@@ -56,6 +57,7 @@ function Settings() {
     showToast,
   } = useFinance();
   const { logout, user, updateUser } = useAuth();
+  const { language, setLanguage } = useLanguage();
 
   const [profile, setProfile] = useState(() => ({
     name: user?.name || "",
@@ -505,6 +507,21 @@ function Settings() {
               <option value="INR">Indian Rupee (₹ INR)</option>
               <option value="EUR">Euro (€ EUR)</option>
               <option value="GBP">British Pound (£ GBP)</option>
+            </select>
+
+            <label style={{ marginTop: 18 }}>DISPLAY LANGUAGE</label>
+            <select
+              value={language}
+              onChange={(e) => {
+                const lang = e.target.value;
+                setLanguage(lang);
+                showToast(`Language changed to ${lang === "te-IN" ? "తెలుగు" : lang === "hi-IN" ? "हिन्दी" : "English"}.`, "success");
+              }}
+              disabled={loading}
+            >
+              <option value="en-IN">English (en-IN)</option>
+              <option value="te-IN">తెలుగు - Telugu (te-IN)</option>
+              <option value="hi-IN">हिन्दी - Hindi (hi-IN)</option>
             </select>
 
             <div className="tek-panel-save-row">
