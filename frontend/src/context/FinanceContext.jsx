@@ -9,7 +9,12 @@ import {
 
 import API from "../services/api";
 import { useAuth } from "./AuthContext";
+import { useLanguage } from "./LanguageContext";
 import { getLifestyleConfig, LIFESTYLE_LIST } from "../config/lifestyles";
+import {
+  translateLifestyleField,
+  translatePersonaField,
+} from "../utils/localeFormat";
 
 const FinanceContext = createContext(null);
 
@@ -25,6 +30,7 @@ const defaultPreferences = {
   goalAlerts: true,
   curatedProfile: null,
   surveyCompleted: false,
+  language: "en-IN",
 };
 
 const currencyLocales = {
@@ -110,6 +116,7 @@ function normalizeDatabasePreferences(raw) {
         : raw.surveyCompleted !== undefined
           ? Boolean(raw.surveyCompleted)
           : false,
+    language: raw.language || "en-IN",
   };
 }
 
@@ -143,6 +150,11 @@ function sameGoal(a, b) {
 
 export function FinanceProvider({ children }) {
   const { user } = useAuth();
+  const { language: activeLanguage, isHydrating: isLanguageHydrating, t } = useLanguage();
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   const userId = user?.id;
 
   const storagePrefix = `lifeledger-user-${userId}`;
@@ -243,7 +255,7 @@ export function FinanceProvider({ children }) {
 
       if (persist && userId) {
         try {
-          const response = await API.put("/settings/preferences", {
+          const payload = {
             currency: nextPreferences.currency,
             theme: nextPreferences.theme,
             lifestyleMode: safeMode,
@@ -251,23 +263,33 @@ export function FinanceProvider({ children }) {
             budgetAlerts: nextPreferences.budgetAlerts,
             goalAlerts: nextPreferences.goalAlerts,
             weeklyReport: nextPreferences.weeklyReport,
-          });
+          };
+          if (!isLanguageHydrating && activeLanguage) {
+            payload.language = activeLanguage;
+          }
+          const response = await API.put("/settings/preferences", payload);
           if (response.data?.preferences) {
             setPreferences(
               normalizeDatabasePreferences(response.data.preferences)
             );
           }
+          const localizedMode = translateLifestyleField(
+            safeMode,
+            "label",
+            t,
+            getLifestyleConfig(safeMode).label
+          );
           showToast(
-            `Switched to ${getLifestyleConfig(safeMode).label} mode.`,
+            t("toasts.lifestyleSwitched", { mode: localizedMode }),
             "success"
           );
         } catch (error) {
           console.error("Could not persist lifestyle mode:", error);
-          showToast("Switched layout locally. Save in Settings to sync.", "info");
+          showToast(t("toasts.lifestyleLocalOnly"), "info");
         }
       }
     },
-    [userId, showToast]
+    [userId, showToast, activeLanguage, isLanguageHydrating, t]
   );
 
   const updatePreferencesState = useCallback((nextPreferences) => {
@@ -300,13 +322,20 @@ export function FinanceProvider({ children }) {
   }, [userId]);
 
   const submitSurvey = useCallback(
-    async ({ answers = {}, currency: nextCurrency, skip = false } = {}) => {
+    async ({ answers = {}, currency: nextCurrency, language: nextLanguage, skip = false } = {}) => {
       try {
-        const response = await API.post("/settings/survey", {
+        const payload = {
           answers,
           currency: nextCurrency,
           skip,
-        });
+        };
+        if (nextLanguage) {
+          payload.language = nextLanguage;
+        } else if (!isLanguageHydrating && activeLanguage) {
+          payload.language = activeLanguage;
+        }
+
+        const response = await API.post("/settings/survey", payload);
 
         if (response.data?.preferences) {
           setPreferences(
@@ -319,8 +348,14 @@ export function FinanceProvider({ children }) {
         }
 
         if (!skip && response.data?.curatedProfile) {
+          const localizedArchetype = translatePersonaField(
+            response.data.curatedProfile.lifestyleMode,
+            "name",
+            t,
+            response.data.curatedProfile.archetypeName
+          );
           showToast(
-            `Workspace curated for ${response.data.curatedProfile.archetypeName}.`,
+            t("toasts.workspaceCurated", { archetype: localizedArchetype }),
             "success"
           );
         }
@@ -329,13 +364,13 @@ export function FinanceProvider({ children }) {
       } catch (error) {
         console.error("Survey analysis failed:", error);
         showToast(
-          error.response?.data?.message || "Could not analyze your profile.",
+          error.response?.data?.message || t("toasts.surveyFailed"),
           "error"
         );
         return null;
       }
     },
-    [showToast, reloadFinanceData]
+    [showToast, reloadFinanceData, activeLanguage, isLanguageHydrating, t]
   );
 
   // Sync user's transactions, budgets, goals, and preferences from the database
@@ -493,8 +528,7 @@ export function FinanceProvider({ children }) {
         if (!cancelled) {
           setSyncState("error");
           showToast(
-            error.response?.data?.message ||
-              "Could not connect to the LifeLedger database.",
+            error.response?.data?.message || tRef.current("errors.dbSyncFailed"),
             "error"
           );
         }
@@ -545,14 +579,14 @@ export function FinanceProvider({ children }) {
     if (syncState !== "synced") {
       showToast(
         syncState === "loading"
-          ? "Please wait while your financial data is loading..."
-          : "Cannot perform operation because database synchronization failed.",
+          ? t("errors.waitForSync")
+          : t("errors.syncRequired"),
         "error"
       );
       return false;
     }
     return true;
-  }, [syncState, showToast]);
+  }, [syncState, showToast, t]);
 
   // ADD TRANSACTION
   const addTransaction = async (transaction) => {
@@ -563,12 +597,12 @@ export function FinanceProvider({ children }) {
       const savedTransaction = response.data.transaction;
 
       setTransactions((previous) => [savedTransaction, ...previous]);
-      showToast("Transaction added successfully.", "success");
+      showToast(t("toasts.transactionAdded"), "success");
       return savedTransaction;
     } catch (error) {
       console.error("Could not add transaction:", error);
       showToast(
-        error.response?.data?.message || "Could not save transaction.",
+        error.response?.data?.message || t("toasts.transactionSaveFailed"),
         "error"
       );
       return null;
@@ -588,12 +622,12 @@ export function FinanceProvider({ children }) {
           String(item.id) === String(id) ? savedTransaction : item
         )
       );
-      showToast("Transaction updated successfully.", "success");
+      showToast(t("toasts.transactionUpdated"), "success");
       return savedTransaction;
     } catch (error) {
       console.error("Could not update transaction:", error);
       showToast(
-        error.response?.data?.message || "Could not update transaction.",
+        error.response?.data?.message || t("toasts.transactionUpdateFailed"),
         "error"
       );
       return null;
@@ -609,12 +643,12 @@ export function FinanceProvider({ children }) {
       setTransactions((previous) =>
         previous.filter((transaction) => transaction.id !== id)
       );
-      showToast("Transaction deleted.", "success");
+      showToast(t("toasts.transactionDeleted"), "success");
       return true;
     } catch (error) {
       console.error("Could not delete transaction:", error);
       showToast(
-        error.response?.data?.message || "Could not delete transaction.",
+        error.response?.data?.message || t("toasts.transactionDeleteFailed"),
         "error"
       );
       return false;
@@ -640,18 +674,22 @@ export function FinanceProvider({ children }) {
         setTransactions(updatedList);
       }
 
-      const duplicateNote =
-        skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicates skipped)` : "";
-      showToast(
-        `Imported ${importedCount} transaction${importedCount === 1 ? "" : "s"}${duplicateNote}.`,
-        "success"
-      );
+      const importMsg =
+        skippedDuplicates > 0
+          ? t("toasts.csvImportedWithDuplicates", {
+              count: importedCount,
+              skipped: skippedDuplicates,
+            })
+          : importedCount === 1
+            ? t("toasts.csvImportedSingular")
+            : t("toasts.csvImported", { count: importedCount });
+      showToast(importMsg, "success");
 
       return response.data;
     } catch (error) {
       console.error("Could not import transactions:", error);
       showToast(
-        error.response?.data?.message || "Could not import CSV transactions.",
+        error.response?.data?.message || t("toasts.csvImportFailed"),
         "error"
       );
       return null;
@@ -672,12 +710,12 @@ export function FinanceProvider({ children }) {
 
       const savedBudget = normalizeDatabaseBudget(response.data.budget);
       setBudgets((previous) => [...previous, savedBudget]);
-      showToast("Budget created successfully.", "success");
+      showToast(t("toasts.budgetCreated"), "success");
       return savedBudget;
     } catch (error) {
       console.error("Could not add budget:", error);
       showToast(
-        error.response?.data?.message || "Could not save budget.",
+        error.response?.data?.message || t("toasts.budgetSaveFailed"),
         "error"
       );
       return null;
@@ -709,12 +747,12 @@ export function FinanceProvider({ children }) {
           String(budget.id) === String(id) ? savedBudget : budget
         )
       );
-      showToast("Budget updated successfully.", "success");
+      showToast(t("toasts.budgetUpdated"), "success");
       return true;
     } catch (error) {
       console.error("Could not update budget:", error);
       showToast(
-        error.response?.data?.message || "Could not update budget.",
+        error.response?.data?.message || t("toasts.budgetUpdateFailed"),
         "error"
       );
       return false;
@@ -730,12 +768,12 @@ export function FinanceProvider({ children }) {
       setBudgets((previous) =>
         previous.filter((budget) => String(budget.id) !== String(id))
       );
-      showToast("Budget deleted.", "success");
+      showToast(t("toasts.budgetDeleted"), "success");
       return true;
     } catch (error) {
       console.error("Could not delete budget:", error);
       showToast(
-        error.response?.data?.message || "Could not delete budget.",
+        error.response?.data?.message || t("toasts.budgetDeleteFailed"),
         "error"
       );
       return false;
@@ -758,12 +796,12 @@ export function FinanceProvider({ children }) {
 
       const savedGoal = normalizeDatabaseGoal(response.data.goal);
       setGoals((previous) => [...previous, savedGoal]);
-      showToast("Financial goal created.", "success");
+      showToast(t("toasts.goalCreated"), "success");
       return savedGoal;
     } catch (error) {
       console.error("Could not add goal:", error);
       showToast(
-        error.response?.data?.message || "Could not save goal.",
+        error.response?.data?.message || t("toasts.goalSaveFailed"),
         "error"
       );
       return null;
@@ -795,12 +833,12 @@ export function FinanceProvider({ children }) {
           String(goal.id) === String(id) ? savedGoal : goal
         )
       );
-      showToast("Goal updated successfully.", "success");
+      showToast(t("toasts.goalUpdated"), "success");
       return true;
     } catch (error) {
       console.error("Could not update goal:", error);
       showToast(
-        error.response?.data?.message || "Could not update goal.",
+        error.response?.data?.message || t("toasts.goalUpdateFailed"),
         "error"
       );
       return false;
@@ -816,12 +854,12 @@ export function FinanceProvider({ children }) {
       setGoals((previous) =>
         previous.filter((goal) => String(goal.id) !== String(id))
       );
-      showToast("Goal deleted.", "success");
+      showToast(t("toasts.goalDeleted"), "success");
       return true;
     } catch (error) {
       console.error("Could not delete goal:", error);
       showToast(
-        error.response?.data?.message || "Could not delete goal.",
+        error.response?.data?.message || t("toasts.goalDeleteFailed"),
         "error"
       );
       return false;
@@ -893,7 +931,7 @@ export function FinanceProvider({ children }) {
           <button
             type="button"
             className="tek-toast-close"
-            aria-label="Dismiss notification"
+            aria-label={t("a11y.dismissNotification")}
             onClick={() => setToast(null)}
           >
             ×

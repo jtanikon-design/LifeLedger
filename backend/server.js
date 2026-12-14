@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { pathToFileURL } = require("url");
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
@@ -22,6 +23,8 @@ const insightsRoutes = require("./routes/insights");
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
+const isProduction = process.env.NODE_ENV === "production";
+const isStrictDb = isProduction || process.env.STRICT_DB === "true";
 
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
@@ -41,11 +44,56 @@ app.use(express.urlencoded({
   limit: "16kb",
 }));
 
+let dbReady = false;
+let dbInitError = null;
+let dbInitPromise = null;
+
+function initDatabase() {
+  if (!dbInitPromise) {
+    dbInitPromise = (async () => {
+      await connectDatabase();
+      if (!process.env.JWT_SECRET) {
+        process.env.JWT_SECRET = await getOrCreateConfig("jwt_secret", () =>
+          crypto.randomBytes(32).toString("hex")
+        );
+      }
+      dbReady = true;
+      dbInitError = null;
+      console.log("AUTHENTICATION ROUTES READY");
+    })().catch((error) => {
+      dbInitError = error;
+      console.error("Database initialization failed:", error.message || error);
+      if (isStrictDb) {
+        console.error("Server startup aborted: Database connection failed.");
+        process.exit(1);
+      }
+      throw error;
+    });
+  }
+  return dbInitPromise;
+}
+
 app.get("/api/health", (req, res) => {
   res.json({
     success: true,
-    message: "LifeLedger API is running on MongoDB Atlas",
+    dbReady,
+    message: dbReady
+      ? "LifeLedger API is running"
+      : "LifeLedger API is starting up",
   });
+});
+
+app.use("/api", async (req, res, next) => {
+  if (dbReady) return next();
+  try {
+    await initDatabase();
+    return next();
+  } catch (error) {
+    return res.status(503).json({
+      success: false,
+      message: "Database is initializing or unavailable. Please retry shortly.",
+    });
+  }
 });
 
 app.use("/api/auth", authRoutes);
@@ -65,48 +113,76 @@ app.use("/api", (req, res) => {
   });
 });
 
-const frontendDistPath = path.resolve(__dirname, "../frontend/dist");
+const frontendRootPath = path.resolve(__dirname, "../frontend");
+const frontendDistPath = path.resolve(frontendRootPath, "dist");
 const frontendIndexPath = path.join(frontendDistPath, "index.html");
 
-if (fs.existsSync(frontendDistPath)) {
-  app.use(express.static(frontendDistPath, {
-    setHeaders: (res, filePath) => {
-      if (filePath.endsWith("index.html")) {
-        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-      }
+function mountStaticFrontend() {
+  if (fs.existsSync(frontendDistPath)) {
+    app.use(express.static(frontendDistPath, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith("index.html")) {
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        }
+      },
+    }));
+  }
+
+  app.use((req, res) => {
+    if (req.method === "GET" && fs.existsSync(frontendIndexPath)) {
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      return res.sendFile(frontendIndexPath);
     }
-  }));
+    return res.status(404).json({
+      success: false,
+      message: "Endpoint not found",
+    });
+  });
 }
 
-app.use((req, res) => {
-  if (req.method === "GET" && fs.existsSync(frontendIndexPath)) {
-    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-    return res.sendFile(frontendIndexPath);
-  }
-  return res.status(404).json({
-    success: false,
-    message: "Endpoint not found",
-  });
-});
-
 async function startServer() {
-  try {
-    await connectDatabase();
-  } catch (error) {
-    console.error("Server startup aborted: Database connection failed.");
-    process.exit(1);
+  // Start database connection immediately in the background so port 3000 binds fast.
+  initDatabase().catch(() => {});
+
+  let viteServer = null;
+  if (!isProduction) {
+    try {
+      const viteEntry = require.resolve("vite", {
+        paths: [frontendRootPath, path.resolve(__dirname, "..")],
+      });
+      const { createServer: createViteServer } = await import(pathToFileURL(viteEntry).href);
+      viteServer = await createViteServer({
+        root: frontendRootPath,
+        configFile: path.join(frontendRootPath, "vite.config.js"),
+        appType: "spa",
+        server: {
+          middlewareMode: true,
+          hmr: false,
+          allowedHosts: true,
+        },
+      });
+      app.use(viteServer.middlewares);
+    } catch (error) {
+      console.warn("Vite dev middleware unavailable, falling back to static dist:", error.message);
+      mountStaticFrontend();
+    }
+  } else {
+    mountStaticFrontend();
   }
 
-  if (!process.env.JWT_SECRET) {
-    process.env.JWT_SECRET = await getOrCreateConfig("jwt_secret", () =>
-      crypto.randomBytes(32).toString("hex")
-    );
-  }
-
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`LifeLedger running at http://${HOST}:${PORT}`);
-    console.log("AUTHENTICATION ROUTES READY (MONGODB ATLAS)");
   });
+
+  const shutdown = async () => {
+    if (viteServer) {
+      await viteServer.close().catch(() => {});
+    }
+    server.close(() => process.exit(0));
+  };
+
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 }
 
 startServer();

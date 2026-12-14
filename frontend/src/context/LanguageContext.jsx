@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect, useRef } from "react";
 import API from "../services/api";
 import { useAuth } from "./AuthContext";
 import enIN from "../i18n/en-IN.json";
@@ -14,6 +14,45 @@ const dictionaries = {
 };
 
 const DEFAULT_LANGUAGE = "en-IN";
+const LEGACY_GLOBAL_LANGUAGE_KEY = "lifeledger-language";
+
+function isSupportedLanguage(lang) {
+  return typeof lang === "string" && Object.prototype.hasOwnProperty.call(dictionaries, lang);
+}
+
+function getUserLanguageStorageKey(userId) {
+  return `lifeledger-user-${userId}-language`;
+}
+
+function readUserCachedLanguage(userId) {
+  if (!userId) return null;
+  try {
+    const saved = localStorage.getItem(getUserLanguageStorageKey(userId));
+    return isSupportedLanguage(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function getBootLanguageState() {
+  try {
+    const token = localStorage.getItem("lifeledger-token");
+    const rawUser = localStorage.getItem("lifeledger-user");
+    if (token && rawUser) {
+      const parsedUser = JSON.parse(rawUser);
+      const bootUserId = parsedUser?.id || null;
+      if (bootUserId) {
+        const userSaved = readUserCachedLanguage(bootUserId);
+        if (userSaved) {
+          return { ownerId: bootUserId, language: userSaved };
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { ownerId: null, language: DEFAULT_LANGUAGE };
+}
 
 function getNestedValue(obj, path) {
   const keys = path.split(".");
@@ -29,47 +68,84 @@ function getNestedValue(obj, path) {
 }
 
 export function LanguageProvider({ children }) {
-  const { user } = useAuth();
-  const userId = user?.id;
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id || null;
 
-  const [language, setLanguageState] = useState(() => {
-    try {
-      if (userId) {
-        const userSaved = localStorage.getItem(`lifeledger-user-${userId}-language`);
-        if (userSaved && dictionaries[userSaved]) return userSaved;
-      }
-      const saved = localStorage.getItem("lifeledger-language");
-      if (saved && dictionaries[saved]) {
-        return saved;
-      }
-    } catch {
-      // ignore
+  const [langState, setLangState] = useState(getBootLanguageState);
+  const [hydratedUserId, setHydratedUserId] = useState(null);
+  const selectionVersionRef = useRef(0);
+
+  // Derive active language strictly scoped to the current account so a previous
+  // user's preference can never leak across logout or account switch.
+  const language = (() => {
+    if (authLoading && !userId) {
+      return isSupportedLanguage(langState.language)
+        ? langState.language
+        : DEFAULT_LANGUAGE;
     }
-    return DEFAULT_LANGUAGE;
-  });
 
-  // Fetch saved language from backend preferences when user changes or logs in
+    if (!userId) {
+      if (langState.ownerId === null && isSupportedLanguage(langState.language)) {
+        return langState.language;
+      }
+      return DEFAULT_LANGUAGE;
+    }
+
+    if (langState.ownerId === userId && isSupportedLanguage(langState.language)) {
+      return langState.language;
+    }
+
+    return readUserCachedLanguage(userId) || DEFAULT_LANGUAGE;
+  })();
+
+  const isHydrating = Boolean(userId) && hydratedUserId !== userId;
+
+  // Synchronize <html lang="..."> whenever the active language changes
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.documentElement) {
+      return undefined;
+    }
+    document.documentElement.lang = language;
+    return () => {
+      if (typeof document !== "undefined" && document.documentElement) {
+        document.documentElement.lang = DEFAULT_LANGUAGE;
+      }
+    };
+  }, [language]);
+
+  // Fetch authoritative saved language from backend preferences on login/account switch
   useEffect(() => {
     let cancelled = false;
 
     if (!userId) {
-      return;
+      return undefined;
     }
+
+    const fetchVersion = selectionVersionRef.current;
 
     const fetchUserPreferences = async () => {
       try {
         const res = await API.get("/settings/preferences");
-        if (cancelled) return;
-        if (res.data?.success && res.data.preferences?.language) {
-          const serverLang = res.data.preferences.language;
-          if (dictionaries[serverLang]) {
-            setLanguageState(serverLang);
-            localStorage.setItem(`lifeledger-user-${userId}-language`, serverLang);
-            localStorage.setItem("lifeledger-language", serverLang);
-          }
+        if (cancelled || selectionVersionRef.current !== fetchVersion) return;
+
+        const serverLang = res.data?.preferences?.language;
+        const resolvedLang = isSupportedLanguage(serverLang)
+          ? serverLang
+          : DEFAULT_LANGUAGE;
+
+        setLangState({ ownerId: userId, language: resolvedLang });
+        try {
+          localStorage.setItem(getUserLanguageStorageKey(userId), resolvedLang);
+          localStorage.removeItem(LEGACY_GLOBAL_LANGUAGE_KEY);
+        } catch {
+          // ignore storage errors
         }
       } catch (err) {
         console.error("Failed to load language preference:", err);
+      } finally {
+        if (!cancelled) {
+          setHydratedUserId(userId);
+        }
       }
     };
 
@@ -81,40 +157,44 @@ export function LanguageProvider({ children }) {
   }, [userId]);
 
   const setLanguage = async (lang) => {
-    if (!dictionaries[lang]) return;
-    setLanguageState(lang);
+    if (!isSupportedLanguage(lang)) return;
+
+    selectionVersionRef.current += 1;
+    setLangState({ ownerId: userId, language: lang });
 
     try {
       if (userId) {
-        localStorage.setItem(`lifeledger-user-${userId}-language`, lang);
-      }
-      localStorage.setItem("lifeledger-language", lang);
+        localStorage.setItem(getUserLanguageStorageKey(userId), lang);
+        localStorage.removeItem(LEGACY_GLOBAL_LANGUAGE_KEY);
 
-      if (userId) {
         const prefRes = await API.get("/settings/preferences").catch(() => null);
-        const current = prefRes?.data?.preferences || {};
-
-        await API.put("/settings/preferences", {
-          currency: current.currency || "INR",
-          theme: current.theme || "dark",
-          lifestyleMode: current.lifestyle_mode || current.lifestyleMode || "individual",
-          notifications: current.notifications ?? true,
-          budgetAlerts: current.budget_alerts ?? current.budgetAlerts ?? true,
-          goalAlerts: current.goal_alerts ?? current.goalAlerts ?? true,
-          weeklyReport: current.weekly_report ?? current.weeklyReport ?? false,
-          language: lang,
-        });
+        if (prefRes?.data?.success && prefRes.data.preferences) {
+          const current = prefRes.data.preferences;
+          await API.put("/settings/preferences", {
+            currency: current.currency || "USD",
+            theme: current.theme || "dark",
+            lifestyleMode: current.lifestyle_mode || current.lifestyleMode || "individual",
+            notifications: current.notifications ?? true,
+            budgetAlerts: current.budget_alerts ?? current.budgetAlerts ?? true,
+            goalAlerts: current.goal_alerts ?? current.goalAlerts ?? true,
+            weeklyReport: current.weekly_report ?? current.weeklyReport ?? false,
+            language: lang,
+          });
+        }
       }
     } catch (err) {
       console.error("Failed to persist language preference:", err);
     }
   };
 
-  const t = (path, replacements = {}) => {
-    const currentDict = dictionaries[language] || dictionaries[DEFAULT_LANGUAGE];
-    let translation = getNestedValue(currentDict, path);
+  const translateFor = (targetLang, path, replacements = {}) => {
+    const resolvedLang = isSupportedLanguage(targetLang)
+      ? targetLang
+      : DEFAULT_LANGUAGE;
+    const targetDict = dictionaries[resolvedLang] || dictionaries[DEFAULT_LANGUAGE];
+    let translation = getNestedValue(targetDict, path);
 
-    if (translation === null && language !== DEFAULT_LANGUAGE) {
+    if (translation === null && resolvedLang !== DEFAULT_LANGUAGE) {
       translation = getNestedValue(dictionaries[DEFAULT_LANGUAGE], path);
     }
 
@@ -132,11 +212,15 @@ export function LanguageProvider({ children }) {
     return translation;
   };
 
+  const t = (path, replacements = {}) => translateFor(language, path, replacements);
+
   const value = {
     language,
     setLanguage,
     t,
+    translateFor,
     locale: language,
+    isHydrating,
   };
 
   return (

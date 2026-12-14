@@ -12,9 +12,12 @@ import {
 
 import API from "../services/api";
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
+import { translateCategory } from "../utils/localeFormat";
 
 function AffordabilitySimulatorModal({ open, onClose }) {
   const { formatCurrency, currency, lifestyleConfig } = useFinance();
+  const { t } = useLanguage();
 
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
@@ -33,7 +36,7 @@ function AffordabilitySimulatorModal({ open, onClose }) {
     setError("");
     const num = Number(amount);
     if (!Number.isFinite(num) || num <= 0) {
-      setError("Enter a purchase amount greater than 0.");
+      setError(t("simulator.invalidAmount"));
       return;
     }
 
@@ -49,13 +52,10 @@ function AffordabilitySimulatorModal({ open, onClose }) {
       if (res.data?.success && res.data.simulation) {
         setResult(res.data.simulation);
       } else {
-        setError(res.data?.message || "Could not run simulation.");
+        setError(res.data?.message || t("simulator.failed"));
       }
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          "Unable to run affordability simulation right now."
-      );
+      setError(err.response?.data?.message || t("simulator.failed"));
     } finally {
       setLoading(false);
     }
@@ -68,6 +68,39 @@ function AffordabilitySimulatorModal({ open, onClose }) {
         ? AlertTriangle
         : ShieldCheck;
 
+  const localizedVerdict = result
+    ? result.verdictTone === "danger"
+      ? t("simulator.verdicts.danger")
+      : result.verdictTone === "warning"
+        ? t("simulator.verdicts.warning")
+        : t("simulator.verdicts.safe")
+    : "";
+
+  const localizedRecommendation = (() => {
+    if (!result) return "";
+    if (result.verdictTone === "safe") {
+      return t("simulator.recommendations.safe");
+    }
+    if (result.verdictTone === "warning") {
+      if (result.budgetImpact?.budgetName && Number(result.budgetImpact?.projectedPct) >= 80) {
+        return t("simulator.recommendations.warningBudget", {
+          budget: result.budgetImpact.budgetName,
+          percent: result.budgetImpact.projectedPct,
+        });
+      }
+      return t("simulator.recommendations.warningCushion", {
+        days: result.goalDelayDays || 0,
+      });
+    }
+    if (result.verdictTone === "danger") {
+      return t("simulator.recommendations.danger", {
+        percent: result.safeProbability ?? 0,
+        days: result.goalDelayDays || 30,
+      });
+    }
+    return result.recommendedAction || "";
+  })();
+
   return (
     <div className="tek-modal-overlay" onClick={() => !loading && onClose()}>
       <div
@@ -76,34 +109,32 @@ function AffordabilitySimulatorModal({ open, onClose }) {
       >
         <div className="tek-modal-heading">
           <div>
-            <span className="tek-section-label">MONTE CARLO SIMULATOR · 1,000 TRIALS</span>
-            <h2>Can I afford this?</h2>
+            <span className="tek-section-label">{t("simulator.eyebrow")}</span>
+            <h2>{t("simulator.title")}</h2>
           </div>
 
           <button
             type="button"
             className="tek-modal-close"
             onClick={() => !loading && onClose()}
-            aria-label="Close simulator"
+            aria-label={t("a11y.closeSimulator")}
             disabled={loading}
           >
             <X size={20} />
           </button>
         </div>
 
-        <p className="bento-modal-desc">
-          Simulates 1,000 cash-flow paths from your actual spending volatility to show safe-buy odds, budget impact, and goal delay before you spend.
-        </p>
+        <p className="bento-modal-desc">{t("simulator.description")}</p>
 
         <form onSubmit={handleSimulate} className="bento-sim-form">
           {error && <p className="tek-form-error">{error}</p>}
 
           <div className="bento-split-form-row">
             <label>
-              <span>Item or plan</span>
+              <span>{t("simulator.itemLabel")}</span>
               <input
                 type="text"
-                placeholder="e.g. MacBook Air or Weekend Trip"
+                placeholder={t("simulator.itemPlaceholder")}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 disabled={loading}
@@ -111,12 +142,12 @@ function AffordabilitySimulatorModal({ open, onClose }) {
             </label>
 
             <label>
-              <span>Cost ({currency || "USD"})</span>
+              <span>{t("simulator.costLabel", { currency: currency || "USD" })}</span>
               <input
                 type="number"
                 step="any"
                 min="0.01"
-                placeholder="e.g. 650"
+                placeholder={t("simulator.costPlaceholder")}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 disabled={loading}
@@ -127,24 +158,29 @@ function AffordabilitySimulatorModal({ open, onClose }) {
 
           <div className="bento-split-form-row">
             <label>
-              <span>Category</span>
+              <span>{t("simulator.categoryLabel")}</span>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 disabled={loading}
               >
-                {(lifestyleConfig.transactionCategories || ["Shopping", "Travel", "Food & Dining", "Other"]).map(
-                  (cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  )
-                )}
+                {(
+                  lifestyleConfig.transactionCategories || [
+                    "Shopping",
+                    "Travel",
+                    "Food & Dining",
+                    "Other",
+                  ]
+                ).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {translateCategory(cat, t)}
+                  </option>
+                ))}
               </select>
             </label>
 
             <label>
-              <span>Payment cadence</span>
+              <span>{t("simulator.cadenceLabel")}</span>
               <div className="bento-sim-cadence-toggle" role="group">
                 <button
                   type="button"
@@ -152,7 +188,7 @@ function AffordabilitySimulatorModal({ open, onClose }) {
                   onClick={() => setIsRecurring(false)}
                   disabled={loading}
                 >
-                  One-time
+                  {t("simulator.oneTime")}
                 </button>
                 <button
                   type="button"
@@ -160,7 +196,7 @@ function AffordabilitySimulatorModal({ open, onClose }) {
                   onClick={() => setIsRecurring(true)}
                   disabled={loading}
                 >
-                  Monthly
+                  {t("simulator.monthly")}
                 </button>
               </div>
             </label>
@@ -172,7 +208,7 @@ function AffordabilitySimulatorModal({ open, onClose }) {
             disabled={loading}
           >
             <Calculator size={16} />
-            {loading ? "Running 1,000 simulations..." : "Run affordability check"}
+            {loading ? t("simulator.runningButton") : t("simulator.runButton")}
           </button>
         </form>
 
@@ -182,61 +218,74 @@ function AffordabilitySimulatorModal({ open, onClose }) {
               <div className="bento-sim-verdict-left">
                 <VerdictIcon size={20} />
                 <div>
-                  <strong>{result.verdict}</strong>
-                  <span>{result.recommendedAction}</span>
+                  <strong>{localizedVerdict || result.verdict}</strong>
+                  <span>{localizedRecommendation}</span>
                 </div>
               </div>
               <div className="bento-sim-prob ll-tabular">
                 <strong>{result.safeProbability}%</strong>
-                <small>Safe odds</small>
+                <small>{t("simulator.safeOdds")}</small>
               </div>
             </div>
 
             <div className="bento-sim-metrics">
               <div className="bento-sim-metric-box">
                 <span>
-                  <Activity size={13} /> Projected median balance
+                  <Activity size={13} /> {t("simulator.projectedMedian")}
                 </span>
                 <strong className="ll-tabular">
                   {formatCurrency(result.projectedMedianBalance)}
                 </strong>
                 <small className="ll-tabular">
-                  Worst-case (P10): {formatCurrency(result.worstCaseP10Balance)}
+                  {t("simulator.worstCaseP10", {
+                    amount: formatCurrency(result.worstCaseP10Balance),
+                  })}
                 </small>
               </div>
 
               <div className="bento-sim-metric-box">
                 <span>
-                  <Target size={13} /> Savings goal impact
+                  <Target size={13} /> {t("simulator.savingsGoalImpact")}
                 </span>
                 <strong className="ll-tabular">
-                  {result.topGoalName ? `+${result.goalDelayDays} days` : "No active goal"}
+                  {result.topGoalName
+                    ? t("simulator.goalDelayDays", { days: result.goalDelayDays })
+                    : t("simulator.noActiveGoal")}
                 </strong>
                 <small>
                   {result.topGoalName
-                    ? `Delay on "${result.topGoalName}"`
-                    : "Create a goal to measure delay"}
+                    ? t("simulator.delayOnGoal", { name: result.topGoalName })
+                    : t("simulator.createGoalHint")}
                 </small>
               </div>
 
               <div className="bento-sim-metric-box">
                 <span>
                   <Sparkles size={13} />{" "}
-                  {result.isRecurring ? "Annualized cost" : "Budget impact"}
+                  {result.isRecurring
+                    ? t("simulator.annualizedCost")
+                    : t("simulator.budgetImpact")}
                 </span>
                 <strong className="ll-tabular">
                   {result.isRecurring
-                    ? `${formatCurrency(result.annualizedCost)}/yr`
+                    ? `${formatCurrency(result.annualizedCost)}${t("dates.perYear")}`
                     : result.budgetImpact
-                      ? `${result.budgetImpact.projectedPct}% used`
-                      : "No matching cap"}
+                      ? t("simulator.percentUsed", {
+                          percent: result.budgetImpact.projectedPct,
+                        })
+                      : t("simulator.noMatchingCap")}
                 </strong>
                 <small>
                   {result.isRecurring
-                    ? `${formatCurrency(result.amount)}/mo recurring`
+                    ? t("simulator.monthlyRecurring", {
+                        amount: formatCurrency(result.amount),
+                      })
                     : result.budgetImpact
-                      ? `${result.budgetImpact.budgetName} (${formatCurrency(result.budgetImpact.limit)} cap)`
-                      : "Unbudgeted category"}
+                      ? t("simulator.budgetCapDetail", {
+                          name: result.budgetImpact.budgetName,
+                          limit: formatCurrency(result.budgetImpact.limit),
+                        })
+                      : t("simulator.unbudgetedCategory")}
                 </small>
               </div>
             </div>

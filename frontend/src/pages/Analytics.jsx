@@ -28,6 +28,7 @@ import {
 } from "recharts";
 
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
 import API from "../services/api";
 import AppShell from "../components/AppShell";
 import {
@@ -35,6 +36,13 @@ import {
   isBudgetOverall,
   parseTransactionDate,
 } from "../utils/budgetCategories";
+import {
+  formatCompactNumber,
+  formatLocalizedDate,
+  formatShortMonth,
+  formatWeekday,
+  translateCategory,
+} from "../utils/localeFormat";
 
 const categoryColors = [
   "#ff5226",
@@ -46,12 +54,15 @@ const categoryColors = [
   "#fb923c",
 ];
 
-const currencyLocales = {
-  INR: "en-IN",
-  USD: "en-US",
-  EUR: "de-DE",
-  GBP: "en-GB",
-};
+function renderInlineBold(text) {
+  const parts = String(text || "").split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
 
 function Analytics() {
   const [period, setPeriod] = useState("6M");
@@ -62,6 +73,9 @@ function Analytics() {
     formatCurrency,
     currency,
   } = useFinance();
+  const { t, locale } = useLanguage();
+
+  const periodLabel = t(`analytics.periodOptions.${period}`);
 
   const safeTransactions = useMemo(
     () => (Array.isArray(transactions) ? transactions : []),
@@ -91,22 +105,11 @@ function Analytics() {
     };
   }, [safeTransactions.length]);
 
-  const formatCompact = (amount) => {
-    const absoluteAmount = Math.abs(Number(amount) || 0);
-    const activeCurrency = currency || "INR";
-
-    const formatted = new Intl.NumberFormat(
-      currencyLocales[activeCurrency] || "en-IN",
-      {
-        style: "currency",
-        currency: activeCurrency,
-        notation: "compact",
-        maximumFractionDigits: 0,
-      }
-    ).format(absoluteAmount);
-
-    return `${Number(amount) < 0 ? "-" : ""}${formatted}`;
-  };
+  const formatCompact = (amount) =>
+    formatCompactNumber(amount, locale, {
+      currency: currency || "INR",
+      maximumFractionDigits: 0,
+    });
 
   const analyticsData = useMemo(() => {
     const now = new Date();
@@ -152,9 +155,7 @@ function Analytics() {
         );
 
       monthlyData.push({
-        month: monthDate
-          .toLocaleDateString("en-IN", { month: "short" })
-          .toUpperCase(),
+        month: formatShortMonth(monthDate, locale),
         income,
         expenses,
       });
@@ -192,10 +193,10 @@ function Analytics() {
         0
       ).getDate();
       const weekRanges = [
-        { label: "WK 1", start: 1, end: 7 },
-        { label: "WK 2", start: 8, end: 14 },
-        { label: "WK 3", start: 15, end: 21 },
-        { label: "WK 4", start: 22, end: daysInCurrentMonth },
+        { label: t("dates.weekShort", { number: 1 }), start: 1, end: 7 },
+        { label: t("dates.weekShort", { number: 2 }), start: 8, end: 14 },
+        { label: t("dates.weekShort", { number: 3 }), start: 15, end: 21 },
+        { label: t("dates.weekShort", { number: 4 }), start: 22, end: daysInCurrentMonth },
       ];
       selectedData = weekRanges.map(({ label, start, end }) => {
         const weekTxns = selectedTransactions.filter((transaction) => {
@@ -250,8 +251,9 @@ function Analytics() {
     });
 
     const categoryData = Object.entries(categoryTotals)
-      .map(([name, value], index) => ({
-        name,
+      .map(([rawName, value], index) => ({
+        rawName,
+        name: translateCategory(rawName, t),
         value,
         color: categoryColors[index % categoryColors.length],
       }))
@@ -294,9 +296,7 @@ function Analytics() {
         );
 
       weeklyData.push({
-        day: day
-          .toLocaleDateString("en-IN", { weekday: "short" })
-          .toUpperCase(),
+        day: formatWeekday(day, locale, "short"),
         amount,
       });
     }
@@ -313,7 +313,7 @@ function Analytics() {
       weeklyData,
       topCategory,
     };
-  }, [safeTransactions, period]);
+  }, [safeTransactions, period, locale, t]);
 
   const {
     selectedData,
@@ -491,25 +491,26 @@ function Analytics() {
       }
     }
 
-    let riskLabel = "INSUFFICIENT DATA";
-    let riskMessage =
-      "Record income and expenses to assess projected financial risk.";
+    let riskCode = "INSUFFICIENT_DATA";
+    let riskLabel = t("analytics.risk.insufficientData");
+    let riskMessage = t("analytics.risk.insufficientDataMsg");
 
     if (projectedIncome > 0 || projectedExpenses > 0) {
       if (projectedSavings < 0) {
-        riskLabel = "HIGH FINANCIAL RISK";
-        riskMessage = "Projected expenses are higher than projected income.";
+        riskCode = "HIGH_FINANCIAL_RISK";
+        riskLabel = t("analytics.risk.highFinancialRisk");
+        riskMessage = t("analytics.risk.highFinancialRiskMsg");
       } else if (
         projectedIncome > 0 &&
         projectedExpenses / projectedIncome >= 0.8
       ) {
-        riskLabel = "ELEVATED SPENDING";
-        riskMessage =
-          "Projected expenses consume at least 80% of projected income.";
+        riskCode = "ELEVATED_SPENDING";
+        riskLabel = t("analytics.risk.elevatedSpending");
+        riskMessage = t("analytics.risk.elevatedSpendingMsg");
       } else {
-        riskLabel = "BALANCED OUTLOOK";
-        riskMessage =
-          "Projected income currently exceeds projected expenses with room remaining.";
+        riskCode = "BALANCED_OUTLOOK";
+        riskLabel = t("analytics.risk.balancedOutlook");
+        riskMessage = t("analytics.risk.balancedOutlookMsg");
       }
     }
 
@@ -526,21 +527,22 @@ function Analytics() {
       confidenceLabel,
       spendingTrendPercent,
       spendingTrendLabel,
+      riskCode,
       riskLabel,
       riskMessage,
       hasCurrentMonthData: currentIncome > 0 || currentExpenses > 0,
       hasForecastHistory: recordedMonths > 0,
     };
-  }, [safeTransactions]);
+  }, [safeTransactions, t]);
 
   const forecastChartData = [
     {
-      month: "THIS MONTH",
+      month: t("dates.thisMonth"),
       income: forecastData.projectedIncome,
       expenses: forecastData.projectedExpenses,
     },
     {
-      month: "NEXT MONTH",
+      month: t("dates.nextMonth"),
       income: forecastData.nextMonthIncome,
       expenses: forecastData.nextMonthExpenses,
     },
@@ -752,8 +754,7 @@ function Analytics() {
         budget.status === "APPROACHING LIMIT"
     );
 
-    let recommendation =
-      "Your tracked budgets are currently within their projected limits. Keep monitoring your spending.";
+    let recommendation = t("analytics.recommendations.allWithinLimits");
 
     if (warnings.length > 0) {
       const highestRisk = warnings.reduce((highest, current) => {
@@ -772,30 +773,32 @@ function Analytics() {
         0,
         highestRisk.projected - highestRisk.limit
       );
+      const displayCategory = translateCategory(highestRisk.category, t);
 
       if (highestRisk.status === "LIMIT EXCEEDED") {
-        recommendation =
-          `${highestRisk.category} has exceeded its budget. ` +
-          `Projected spending is ${formatCurrency(highestRisk.projected)}, ` +
-          `which is ${formatCurrency(reductionNeeded)} above its limit. ` +
-          `Reduce non-essential expenses to bring spending under control.`;
+        recommendation = t("analytics.recommendations.limitExceeded", {
+          category: displayCategory,
+          projected: formatCurrency(highestRisk.projected),
+          overBy: formatCurrency(reductionNeeded),
+        });
       } else if (highestRisk.status === "BREACH PREDICTED") {
-        recommendation =
-          `${highestRisk.category} is at risk of exceeding its budget. ` +
-          `Projected spending is ${formatCurrency(highestRisk.projected)} ` +
-          `against a limit of ${formatCurrency(highestRisk.limit)}. ` +
-          `Consider reducing upcoming expenses.`;
+        recommendation = t("analytics.recommendations.breachPredicted", {
+          category: displayCategory,
+          projected: formatCurrency(highestRisk.projected),
+          limit: formatCurrency(highestRisk.limit),
+        });
       } else {
-        recommendation =
-          `${highestRisk.category} is approaching its budget limit. ` +
-          `Review upcoming purchases and keep spending under control.`;
+        recommendation = t("analytics.recommendations.approachingLimit", {
+          category: displayCategory,
+        });
       }
     } else if (unusualSpending.length > 0) {
       const unusual = unusualSpending[0];
 
-      recommendation =
-        `${unusual.category} spending is ${Math.round(unusual.increase)}% above its historical average. ` +
-        `Review recent transactions and look for opportunities to reduce expenses.`;
+      recommendation = t("analytics.recommendations.unusualSpike", {
+        category: translateCategory(unusual.category, t),
+        percent: Math.round(unusual.increase),
+      });
     }
 
     // TEK Potential Savings Optimizer
@@ -861,26 +864,31 @@ function Analytics() {
         (a, b) => b.potentialSavings - a.potentialSavings
       )
       .slice(0, 3)
-      .map((opportunity, index) => ({
-        id: index + 1,
-        category: opportunity.category,
-        potentialSavings: opportunity.potentialSavings,
-        dailyReduction:
+      .map((opportunity, index) => {
+        const dailyReduction =
           recoveryDaysRemaining > 0
             ? opportunity.potentialSavings / recoveryDaysRemaining
-            : opportunity.potentialSavings,
-        priority:
-          index === 0
-            ? "HIGH PRIORITY"
-            : index === 1
-              ? "MEDIUM PRIORITY"
-              : "LOW PRIORITY",
-        action: `Reduce spending in ${opportunity.category} by ${formatCurrency(
-          recoveryDaysRemaining > 0
-            ? opportunity.potentialSavings / recoveryDaysRemaining
-            : opportunity.potentialSavings
-        )} per day.`,
-      }));
+            : opportunity.potentialSavings;
+        const displayCategory = translateCategory(opportunity.category, t);
+
+        return {
+          id: index + 1,
+          category: opportunity.category,
+          displayCategory,
+          potentialSavings: opportunity.potentialSavings,
+          dailyReduction,
+          priority:
+            index === 0
+              ? "HIGH PRIORITY"
+              : index === 1
+                ? "MEDIUM PRIORITY"
+                : "LOW PRIORITY",
+          action: t("analytics.pace.actionReduceDaily", {
+            category: displayCategory,
+            amount: formatCurrency(dailyReduction),
+          }),
+        };
+      });
 
     const dailyAverage = daysElapsed > 0 ? totalSpent / daysElapsed : 0;
 
@@ -912,7 +920,7 @@ function Analytics() {
         );
       }),
     };
-  }, [safeTransactions, safeBudgets, formatCurrency]);
+  }, [safeTransactions, safeBudgets, formatCurrency, t]);
 
   // TEK Unified Financial Risk Assessment
   const unifiedRisk = useMemo(() => {
@@ -922,17 +930,24 @@ function Analytics() {
       (budget) => budget.status === "LIMIT EXCEEDED"
     );
 
-    if (forecastData.riskLabel === "HIGH FINANCIAL RISK") {
+    if (forecastData.riskCode === "HIGH_FINANCIAL_RISK") {
       return {
-        label: "HIGH FINANCIAL RISK",
+        label: forecastData.riskLabel,
         message: forecastData.riskMessage,
       };
     }
 
     if (exceededBudget) {
+      const catLabel = exceededBudget.category
+        ? translateCategory(exceededBudget.category, t)
+        : exceededBudget.name || t("analytics.risk.genericBudget");
       return {
-        label: "HIGH FINANCIAL RISK",
-        message: `${exceededBudget.category || exceededBudget.name || "A budget"} has exceeded its spending limit. Its projected spending is ${formatCurrency(exceededBudget.projected)} against a limit of ${formatCurrency(exceededBudget.limit)}. Reduce non-essential expenses.`,
+        label: t("analytics.risk.highFinancialRisk"),
+        message: t("analytics.risk.highFinancialRiskBudgetMsg", {
+          category: catLabel,
+          projected: formatCurrency(exceededBudget.projected),
+          limit: formatCurrency(exceededBudget.limit),
+        }),
       };
     }
 
@@ -942,8 +957,13 @@ function Analytics() {
 
     if (breachBudget) {
       return {
-        label: "ELEVATED BUDGET RISK",
-        message: `${breachBudget.name || "A budget"} is projected to exceed its spending limit before month-end. Monitor upcoming expenses.`,
+        label: t("analytics.risk.elevatedBudgetRisk"),
+        message: t("analytics.risk.elevatedBudgetRiskMsg", {
+          name:
+            breachBudget.name ||
+            translateCategory(breachBudget.category, t) ||
+            t("analytics.risk.genericBudget"),
+        }),
       };
     }
 
@@ -953,8 +973,13 @@ function Analytics() {
 
     if (approachingBudget) {
       return {
-        label: "MODERATE BUDGET RISK",
-        message: `${approachingBudget.name || "A budget"} is approaching its projected spending limit. Monitor upcoming expenses.`,
+        label: t("analytics.risk.moderateBudgetRisk"),
+        message: t("analytics.risk.moderateBudgetRiskMsg", {
+          name:
+            approachingBudget.name ||
+            translateCategory(approachingBudget.category, t) ||
+            t("analytics.risk.genericBudget"),
+        }),
       };
     }
 
@@ -962,20 +987,64 @@ function Analytics() {
       label: forecastData.riskLabel,
       message: forecastData.riskMessage,
     };
-  }, [forecastData, predictiveSpending, formatCurrency]);
+  }, [forecastData, predictiveSpending, formatCurrency, t]);
+
+  const getLocalizedTrigger = (trigger) => {
+    const summary = intelligence?.behavior?.summaryMetrics || {};
+    if (trigger.id === "weekend_ratio") {
+      const ratio = Number(summary.weekendMultiplier ?? 1);
+      return {
+        label: t("analytics.triggers.weekendRatioLabel"),
+        insight:
+          ratio >= 1.25
+            ? t("analytics.triggers.weekendRatioHigh", {
+                ratio: ratio.toFixed(1),
+              })
+            : t("analytics.triggers.weekendRatioBalanced"),
+      };
+    }
+    if (trigger.id === "payday_drift") {
+      const percent = Number(summary.paydayDriftPct ?? 0);
+      return {
+        label: t("analytics.triggers.paydayDriftLabel"),
+        insight:
+          percent >= 35
+            ? t("analytics.triggers.paydayDriftHigh", { percent })
+            : t("analytics.triggers.paydayDriftHealthy", { percent }),
+      };
+    }
+    if (trigger.id === "micro_leakage") {
+      return {
+        label: t("analytics.triggers.microLeakageLabel"),
+        insight: t("analytics.triggers.microLeakageDetail", {
+          count: summary.microCount ?? 0,
+          threshold: formatCurrency(summary.microThreshold ?? 0),
+          percent: summary.microSpendPct ?? 0,
+        }),
+      };
+    }
+    return {
+      label: trigger.label,
+      insight: trigger.insight,
+    };
+  };
 
   return (
     <AppShell
       activePage="Analytics"
-      title="Analytics & Forecasts"
-      subtitle="See where your money goes, track monthly trends, and spot budget risks early."
+      title={t("analytics.forecastsTitle")}
+      subtitle={t("analytics.forecastsSubtitle")}
       pageClassName="tek-transactions tek-analytics"
       headerAction={
-        <div className="tek-period-selector" role="group" aria-label="Analytics period">
+        <div
+          className="tek-period-selector"
+          role="group"
+          aria-label={t("analytics.periodAriaLabel")}
+        >
           {[
-            { value: "1M", label: "1 month" },
-            { value: "3M", label: "3 months" },
-            { value: "6M", label: "6 months" },
+            { value: "1M", label: t("analytics.periodOptions.1M") },
+            { value: "3M", label: t("analytics.periodOptions.3M") },
+            { value: "6M", label: t("analytics.periodOptions.6M") },
           ].map((item) => (
             <button
               key={item.value}
@@ -996,11 +1065,13 @@ function Analytics() {
             <span className="tek-stat-icon income">
               <TrendingUp size={19} />
             </span>
-            <span className="tek-stat-change">INFLOW</span>
+            <span className="tek-stat-change">{t("analytics.stats.inflowTag")}</span>
           </div>
-          <div className="tek-stat-label">TOTAL INCOME ({period})</div>
+          <div className="tek-stat-label">
+            {t("analytics.stats.totalIncome", { period: periodLabel })}
+          </div>
           <h3 className="ll-tabular">{formatCurrency(selectedIncome)}</h3>
-          <div className="tek-stat-foot">Selected period</div>
+          <div className="tek-stat-foot">{t("analytics.stats.selectedPeriod")}</div>
         </div>
 
         <div className="tek-stat-card">
@@ -1008,11 +1079,13 @@ function Analytics() {
             <span className="tek-stat-icon expense">
               <TrendingDown size={19} />
             </span>
-            <span className="tek-stat-change">OUTFLOW</span>
+            <span className="tek-stat-change">{t("analytics.stats.outflowTag")}</span>
           </div>
-          <div className="tek-stat-label">TOTAL EXPENSES ({period})</div>
+          <div className="tek-stat-label">
+            {t("analytics.stats.totalExpenses", { period: periodLabel })}
+          </div>
           <h3 className="ll-tabular">{formatCurrency(selectedExpenses)}</h3>
-          <div className="tek-stat-foot">Selected period</div>
+          <div className="tek-stat-foot">{t("analytics.stats.selectedPeriod")}</div>
         </div>
 
         <div className="tek-stat-card">
@@ -1020,11 +1093,11 @@ function Analytics() {
             <span className="tek-stat-icon">
               <ShieldCheck size={19} />
             </span>
-            <span className="tek-stat-change">NET</span>
+            <span className="tek-stat-change">{t("analytics.stats.netTag")}</span>
           </div>
-          <div className="tek-stat-label">NET SAVINGS</div>
+          <div className="tek-stat-label">{t("analytics.stats.netSavings")}</div>
           <h3 className="ll-tabular">{formatCurrency(selectedSavings)}</h3>
-          <div className="tek-stat-foot">Income minus expenses</div>
+          <div className="tek-stat-foot">{t("analytics.stats.incomeMinusExpenses")}</div>
         </div>
 
         <div className="tek-stat-card">
@@ -1032,11 +1105,11 @@ function Analytics() {
             <span className="tek-stat-icon">
               <Activity size={19} />
             </span>
-            <span className="tek-stat-change">RATE</span>
+            <span className="tek-stat-change">{t("analytics.stats.rateTag")}</span>
           </div>
-          <div className="tek-stat-label">SAVINGS RATE</div>
+          <div className="tek-stat-label">{t("analytics.stats.savingsRate")}</div>
           <h3 className="ll-tabular">{savingsRate.toFixed(1)}%</h3>
-          <div className="tek-stat-foot">Share of income saved</div>
+          <div className="tek-stat-foot">{t("analytics.stats.shareOfIncomeSaved")}</div>
         </div>
       </section>
 
@@ -1045,16 +1118,20 @@ function Analytics() {
         <div className="tek-panel tek-analytics-main-chart">
           <div className="tek-section-heading">
             <div>
-              <span className="tek-section-eyebrow">CASH FLOW</span>
-              <h2>Income vs expenses</h2>
-              <p>Comparison across the selected {period} window</p>
+              <span className="tek-section-eyebrow">
+                {t("analytics.charts.cashFlowEyebrow")}
+              </span>
+              <h2>{t("analytics.charts.incomeVsExpenses")}</h2>
+              <p>
+                {t("analytics.charts.comparisonWindow", { period: periodLabel })}
+              </p>
             </div>
 
             <span className="tek-chart-badge">{currency || "INR"}</span>
           </div>
 
           <div className="tek-chart-container">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={50}>
               <AreaChart data={selectedData}>
                 <defs>
                   <linearGradient id="analyticsIncomeGradient" x1="0" y1="0" x2="0" y2="1">
@@ -1102,7 +1179,7 @@ function Analytics() {
                 <Area
                   type="monotone"
                   dataKey="income"
-                  name="Income"
+                  name={t("analytics.charts.income")}
                   stroke="#10d990"
                   strokeWidth={2.8}
                   fill="url(#analyticsIncomeGradient)"
@@ -1111,7 +1188,7 @@ function Analytics() {
                 <Area
                   type="monotone"
                   dataKey="expenses"
-                  name="Expenses"
+                  name={t("analytics.charts.expenses")}
                   stroke="#ff5226"
                   strokeWidth={2.8}
                   fill="url(#analyticsExpenseGradient)"
@@ -1122,10 +1199,10 @@ function Analytics() {
 
           <div className="tek-chart-legend">
             <span>
-              <i className="income-dot" /> Income
+              <i className="income-dot" /> {t("analytics.charts.income")}
             </span>
             <span>
-              <i className="expense-dot" /> Expenses
+              <i className="expense-dot" /> {t("analytics.charts.expenses")}
             </span>
           </div>
         </div>
@@ -1133,14 +1210,16 @@ function Analytics() {
         <div className="tek-panel tek-analytics-category">
           <div className="tek-section-heading">
             <div>
-              <span className="tek-section-eyebrow">CATEGORIES</span>
-              <h2>Spending breakdown</h2>
-              <p>Share of expenses by category</p>
+              <span className="tek-section-eyebrow">
+                {t("analytics.charts.categoriesEyebrow")}
+              </span>
+              <h2>{t("analytics.charts.spendingBreakdown")}</h2>
+              <p>{t("analytics.charts.shareByCategory")}</p>
             </div>
           </div>
 
           <div className="tek-donut-container">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={50}>
               <PieChart>
                 <Pie
                   data={categoryData}
@@ -1152,7 +1231,7 @@ function Analytics() {
                   stroke="none"
                 >
                   {categoryData.map((item) => (
-                    <Cell key={item.name} fill={item.color} />
+                    <Cell key={item.rawName} fill={item.color} />
                   ))}
                 </Pie>
 
@@ -1169,14 +1248,14 @@ function Analytics() {
             </ResponsiveContainer>
 
             <div className="tek-donut-center">
-              <span>Total spend</span>
+              <span>{t("analytics.charts.totalSpend")}</span>
               <strong className="ll-tabular">{formatCompact(selectedExpenses)}</strong>
             </div>
           </div>
 
           <div className="tek-category-legend">
             {categoryData.map((item) => (
-              <div className="tek-category-legend-row" key={item.name}>
+              <div className="tek-category-legend-row" key={item.rawName}>
                 <span>
                   <i style={{ background: item.color }} />
                   {item.name}
@@ -1186,7 +1265,9 @@ function Analytics() {
             ))}
 
             {categoryData.length === 0 && (
-              <p className="bento-muted-note">No expense categories recorded in this period.</p>
+              <p className="bento-muted-note">
+                {t("analytics.charts.noCategoriesPeriod")}
+              </p>
             )}
           </div>
         </div>
@@ -1197,14 +1278,17 @@ function Analytics() {
         {/* TIER 1: PLAIN-ENGLISH FORECAST SUMMARY */}
         <div className="pace-header">
           <div className="pace-header-copy">
-            <span className="tek-section-eyebrow">MONTH-END PACE</span>
-            <h2>Spending forecast &amp; action plan</h2>
+            <span className="tek-section-eyebrow">{t("analytics.pace.eyebrow")}</span>
+            <h2>{t("analytics.pace.title")}</h2>
             <p className="ll-tabular">
-              At your current pace of{" "}
-              <strong>{formatCurrency(predictiveSpending.dailyAverage)}/day</strong>{" "}
-              (Day {predictiveSpending.daysElapsed} of {predictiveSpending.daysInMonth}),
-              you&apos;re projected to finish the month around{" "}
-              <strong>{formatCurrency(predictiveSpending.projectedTotal)}</strong>.
+              {renderInlineBold(
+                t("analytics.pace.summaryLine", {
+                  dailyAverage: formatCurrency(predictiveSpending.dailyAverage),
+                  daysElapsed: predictiveSpending.daysElapsed,
+                  daysInMonth: predictiveSpending.daysInMonth,
+                  projectedTotal: formatCurrency(predictiveSpending.projectedTotal),
+                })
+              )}
             </p>
           </div>
 
@@ -1220,45 +1304,56 @@ function Analytics() {
             <Activity size={14} />
             <span>
               {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
-                ? "On track"
+                ? t("analytics.pace.statusOnTrack")
                 : predictiveSpending.recoveryStatus === "RECOVERY REQUIRED"
-                  ? "Over pace"
-                  : "Month-end review"}
+                  ? t("analytics.pace.statusOverPace")
+                  : t("analytics.pace.statusMonthEndReview")}
             </span>
           </div>
         </div>
 
         <div className="pace-summary-strip">
           <div className="pace-summary-col">
-            <span className="pace-summary-label">Spent so far</span>
+            <span className="pace-summary-label">{t("analytics.pace.spentSoFar")}</span>
             <strong className="pace-summary-value ll-tabular">
               {formatCurrency(predictiveSpending.totalSpent)}
             </strong>
             <span className="pace-summary-sub ll-tabular">
-              Day {predictiveSpending.daysElapsed} of {predictiveSpending.daysInMonth} (
-              {Math.round(
-                (predictiveSpending.daysElapsed /
-                  Math.max(1, predictiveSpending.daysInMonth)) *
-                  100
-              )}
-              % of month)
+              {t("analytics.pace.dayOfMonthPct", {
+                elapsed: predictiveSpending.daysElapsed,
+                total: predictiveSpending.daysInMonth,
+                percent: Math.round(
+                  (predictiveSpending.daysElapsed /
+                    Math.max(1, predictiveSpending.daysInMonth)) *
+                    100
+                ),
+              })}
             </span>
           </div>
 
           <div className="pace-summary-col">
-            <span className="pace-summary-label">Projected month-end</span>
+            <span className="pace-summary-label">
+              {t("analytics.pace.projectedMonthEnd")}
+            </span>
             <strong className="pace-summary-value ll-tabular">
               {formatCurrency(predictiveSpending.projectedTotal)}
             </strong>
             <span className="pace-summary-sub ll-tabular">
-              +{formatCurrency(predictiveSpending.remainingEstimate)} est. over next{" "}
-              {predictiveSpending.recoveryDaysRemaining}{" "}
-              {predictiveSpending.recoveryDaysRemaining === 1 ? "day" : "days"}
+              {predictiveSpending.recoveryDaysRemaining === 1
+                ? t("analytics.pace.estRemainingDaySingular", {
+                    amount: formatCurrency(predictiveSpending.remainingEstimate),
+                  })
+                : t("analytics.pace.estRemainingDays", {
+                    amount: formatCurrency(predictiveSpending.remainingEstimate),
+                    count: predictiveSpending.recoveryDaysRemaining,
+                  })}
             </span>
           </div>
 
           <div className="pace-summary-col">
-            <span className="pace-summary-label">Daily adjustment</span>
+            <span className="pace-summary-label">
+              {t("analytics.pace.dailyAdjustment")}
+            </span>
             <strong
               className={`pace-summary-value ll-tabular ${
                 predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
@@ -1267,15 +1362,21 @@ function Analytics() {
               }`}
             >
               {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
-                ? "No cut needed"
-                : `Cut ${formatCurrency(predictiveSpending.recoveryDailyTarget)}/day`}
+                ? t("analytics.pace.noCutNeeded")
+                : t("analytics.pace.cutPerDay", {
+                    amount: formatCurrency(predictiveSpending.recoveryDailyTarget),
+                  })}
             </strong>
             <span className="pace-summary-sub">
               {predictiveSpending.recoveryStatus === "BUDGET ON TRACK"
-                ? `${predictiveSpending.budgetPredictions.length} tracked ${
-                    predictiveSpending.budgetPredictions.length === 1 ? "budget" : "budgets"
-                  } within limit`
-                : `Saves ${formatCurrency(predictiveSpending.potentialSavings)} to stay on budget`}
+                ? predictiveSpending.budgetPredictions.length === 1
+                  ? t("analytics.pace.trackedBudgetWithinLimitSingular")
+                  : t("analytics.pace.trackedBudgetsWithinLimit", {
+                      count: predictiveSpending.budgetPredictions.length,
+                    })
+                : t("analytics.pace.savesToStayOnBudget", {
+                    amount: formatCurrency(predictiveSpending.potentialSavings),
+                  })}
             </span>
           </div>
         </div>
@@ -1284,50 +1385,63 @@ function Analytics() {
         <div className="pace-tier">
           <div className="pace-tier-head">
             <div>
-              <h3>Budget pace by category</h3>
-              <p>
-                Compares what you&apos;ve spent so far against where each budget is headed by month-end.
-              </p>
+              <h3>{t("analytics.pace.byCategoryTitle")}</h3>
+              <p>{t("analytics.pace.byCategoryDesc")}</p>
             </div>
             <span className="pace-tier-count ll-tabular">
               {predictiveSpending.warnings.length === 0
-                ? `All ${predictiveSpending.budgetPredictions.length} on track`
-                : `${predictiveSpending.warnings.length} of ${predictiveSpending.budgetPredictions.length} need attention`}
+                ? t("analytics.pace.allOnTrackCount", {
+                    count: predictiveSpending.budgetPredictions.length,
+                  })
+                : t("analytics.pace.needAttentionCount", {
+                    warnings: predictiveSpending.warnings.length,
+                    total: predictiveSpending.budgetPredictions.length,
+                  })}
             </span>
           </div>
 
           {predictiveSpending.budgetPredictions.length > 0 ? (
             <div className="pace-table">
               <div className="pace-table-head">
-                <span>Category &amp; spent</span>
-                <span>Projected usage</span>
-                <span className="pace-col-right">Month-end forecast</span>
+                <span>{t("analytics.pace.colCategorySpent")}</span>
+                <span>{t("analytics.pace.colProjectedUsage")}</span>
+                <span className="pace-col-right">
+                  {t("analytics.pace.colMonthEndForecast")}
+                </span>
               </div>
 
               {predictiveSpending.budgetPredictions.map((budget) => {
                 const pct = Math.round(budget.projectedUsage || 0);
                 const overBy = Math.max(0, (budget.projected || 0) - (budget.limit || 0));
                 const tone =
+                  budget.status === "LIMIT EXCEEDED" ||
                   budget.status === "OVER BUDGET" ||
                   budget.status === "BREACH PREDICTED" ||
                   pct >= 100
                     ? "danger"
-                    : budget.status === "NEAR LIMIT" || pct >= 80
+                    : budget.status === "APPROACHING LIMIT" ||
+                        budget.status === "NEAR LIMIT" ||
+                        pct >= 80
                       ? "warning"
                       : "good";
                 const statusCopy =
                   overBy > 0
-                    ? `Over by ${formatCurrency(overBy)}`
-                    : budget.status === "NEAR LIMIT" || pct >= 80
-                      ? "Near limit"
-                      : "On track";
+                    ? t("analytics.pace.overBy", { amount: formatCurrency(overBy) })
+                    : budget.status === "APPROACHING LIMIT" ||
+                        budget.status === "NEAR LIMIT" ||
+                        pct >= 80
+                      ? t("analytics.pace.nearLimit")
+                      : t("analytics.pace.onTrack");
 
                 return (
                   <div key={budget.id} className="pace-table-row">
                     <div className="pace-cell-cat">
-                      <strong>{budget.category}</strong>
+                      <strong>{translateCategory(budget.category, t)}</strong>
                       <span className="ll-tabular">
-                        {formatCurrency(budget.spent)} of {formatCurrency(budget.limit)} spent
+                        {t("analytics.pace.spentOfLimit", {
+                          spent: formatCurrency(budget.spent),
+                          limit: formatCurrency(budget.limit),
+                        })}
                       </span>
                     </div>
 
@@ -1352,9 +1466,7 @@ function Analytics() {
               })}
             </div>
           ) : (
-            <p className="bento-muted-note">
-              Create a budget to track projected month-end limits and early warnings.
-            </p>
+            <p className="bento-muted-note">{t("analytics.pace.noBudgetsPrompt")}</p>
           )}
         </div>
 
@@ -1363,7 +1475,7 @@ function Analytics() {
           <div className="pace-subblock">
             <div className="pace-subblock-head">
               <div>
-                <h3>What to do next</h3>
+                <h3>{t("analytics.pace.whatToDoNext")}</h3>
                 <p className="pace-recommendation">{predictiveSpending.recommendation}</p>
               </div>
               <span className="pace-head-icon" aria-hidden="true">
@@ -1378,9 +1490,11 @@ function Analytics() {
                     <span className="pace-step-num ll-tabular">{idx + 1}</span>
                     <div className="pace-action-body">
                       <div className="pace-action-row-top">
-                        <strong>{action.category}</strong>
+                        <strong>{action.displayCategory}</strong>
                         <span className="pace-action-save ll-tabular">
-                          Save {formatCurrency(action.potentialSavings)}
+                          {t("analytics.pace.saveAmount", {
+                            amount: formatCurrency(action.potentialSavings),
+                          })}
                         </span>
                       </div>
                       <p>{action.action}</p>
@@ -1394,10 +1508,8 @@ function Analytics() {
           <div className="pace-subblock pace-spikes-col">
             <div className="pace-subblock-head">
               <div>
-                <h3>Unusual spending spikes</h3>
-                <p className="pace-recommendation">
-                  Categories trending 30%+ higher than your 3-month average.
-                </p>
+                <h3>{t("analytics.pace.spikesTitle")}</h3>
+                <p className="pace-recommendation">{t("analytics.pace.spikesDesc")}</p>
               </div>
               <span className="pace-head-icon" aria-hidden="true">
                 <ShieldCheck size={17} />
@@ -1408,9 +1520,11 @@ function Analytics() {
               <div className="pace-anomaly-list">
                 {predictiveSpending.unusualSpending.map((item) => (
                   <div key={item.category} className="pace-anomaly-row">
-                    <strong>{item.category}</strong>
+                    <strong>{translateCategory(item.category, t)}</strong>
                     <span className="pace-anomaly-delta ll-tabular">
-                      +{Math.round(item.increase)}% above average
+                      {t("analytics.pace.aboveAverage", {
+                        percent: Math.round(item.increase),
+                      })}
                     </span>
                   </div>
                 ))}
@@ -1418,8 +1532,8 @@ function Analytics() {
             ) : (
               <p className="pace-calm-note">
                 {predictiveSpending.hasHistoricalData
-                  ? "Everything looks steady — no unusual spending spikes this month."
-                  : "Log at least two months of transactions to detect spending spikes."}
+                  ? t("analytics.pace.spikesCalm")
+                  : t("analytics.pace.spikesNeedHistory")}
               </p>
             )}
           </div>
@@ -1431,18 +1545,20 @@ function Analytics() {
         <section className="tek-panel tek-weekly-panel">
           <div className="tek-section-heading">
             <div>
-              <span className="tek-section-eyebrow">THIS WEEK</span>
-              <h2>Daily spending</h2>
-              <p>Monday through Sunday expenses</p>
+              <span className="tek-section-eyebrow">
+                {t("analytics.charts.thisWeekEyebrow")}
+              </span>
+              <h2>{t("analytics.charts.dailySpending")}</h2>
+              <p>{t("analytics.charts.monToSun")}</p>
             </div>
 
             <span className="tek-chart-badge">
-              <CalendarDays size={13} /> 7 Days
+              <CalendarDays size={13} /> {t("analytics.charts.sevenDays")}
             </span>
           </div>
 
           <div className="tek-weekly-chart">
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height="100%" debounce={50}>
               <BarChart data={weeklyData}>
                 <CartesianGrid
                   stroke="rgba(255,255,255,0.07)"
@@ -1477,7 +1593,7 @@ function Analytics() {
 
                 <Bar
                   dataKey="amount"
-                  name="Spending"
+                  name={t("analytics.charts.spending")}
                   fill="#9b6dff"
                   radius={[8, 8, 8, 8]}
                   maxBarSize={32}
@@ -1490,24 +1606,25 @@ function Analytics() {
         <section className="tek-panel tek-weekly-panel">
           <div className="tek-section-heading">
             <div>
-              <span className="tek-section-eyebrow">OUTLOOK</span>
-              <h2>This month vs next month</h2>
-              <p>Based on your recent 3-month average</p>
+              <span className="tek-section-eyebrow">
+                {t("analytics.charts.outlookEyebrow")}
+              </span>
+              <h2>{t("analytics.charts.thisMonthVsNext")}</h2>
+              <p>{t("analytics.forecastSubtitle")}</p>
             </div>
 
             <span className="tek-chart-badge">
-              <Activity size={13} /> {forecastData.confidenceScore}% coverage
+              <Activity size={13} />{" "}
+              {t("analytics.coverageBadge", { percent: forecastData.confidenceScore })}
             </span>
           </div>
 
           {!forecastData.hasCurrentMonthData && !forecastData.hasForecastHistory ? (
-            <p className="bento-muted-note">
-              Add income and expense records to unlock monthly projections.
-            </p>
+            <p className="bento-muted-note">{t("analytics.forecastEmpty")}</p>
           ) : (
             <>
               <div className="tek-weekly-chart">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" debounce={50}>
                   <BarChart data={forecastChartData}>
                     <CartesianGrid
                       stroke="rgba(255,255,255,0.07)"
@@ -1538,14 +1655,14 @@ function Analytics() {
                     />
                     <Bar
                       dataKey="income"
-                      name="Income"
+                      name={t("analytics.charts.income")}
                       fill="#10d990"
                       radius={[8, 8, 8, 8]}
                       maxBarSize={32}
                     />
                     <Bar
                       dataKey="expenses"
-                      name="Expenses"
+                      name={t("analytics.charts.expenses")}
                       fill="#ff5226"
                       radius={[8, 8, 8, 8]}
                       maxBarSize={32}
@@ -1555,7 +1672,8 @@ function Analytics() {
               </div>
 
               <p className="bento-muted-note" style={{ marginTop: 12 }}>
-                <strong>Risk check:</strong> {unifiedRisk.label} — {unifiedRisk.message}
+                <strong>{t("analytics.riskCheck")}</strong> {unifiedRisk.label} —{" "}
+                {unifiedRisk.message}
               </p>
             </>
           )}
@@ -1567,8 +1685,10 @@ function Analytics() {
         <section className="tek-panel">
           <div className="panel-header">
             <div>
-              <span className="section-eyebrow">SUBSCRIPTION DETECTOR</span>
-              <h3>Recurring bills &amp; price creep</h3>
+              <span className="section-eyebrow">
+                {t("analytics.subscriptionDetector")}
+              </span>
+              <h3>{t("analytics.recurringBillsTitle")}</h3>
             </div>
             <Repeat size={19} />
           </div>
@@ -1577,19 +1697,19 @@ function Analytics() {
             <>
               <div className="bento-intel-summary-strip">
                 <div>
-                  <span>MONTHLY COMMITTED</span>
+                  <span>{t("analytics.monthlyCommitted")}</span>
                   <strong className="ll-tabular">
                     {formatCurrency(intelligence.recurring.totalMonthlyRecurring)}
                   </strong>
                 </div>
                 <div>
-                  <span>ANNUALIZED DRAIN</span>
+                  <span>{t("analytics.annualizedDrain")}</span>
                   <strong className="ll-tabular">
                     {formatCurrency(intelligence.recurring.totalAnnualRecurring)}
                   </strong>
                 </div>
                 <div>
-                  <span>PRICE HIKES</span>
+                  <span>{t("analytics.priceHikes")}</span>
                   <strong
                     className="ll-tabular"
                     style={{
@@ -1605,48 +1725,64 @@ function Analytics() {
               </div>
 
               <div className="bento-recurring-list">
-                {intelligence.recurring.recurringBills.slice(0, 6).map((item) => (
-                  <div key={item.id} className="bento-recurring-row">
-                    <div className="bento-recurring-main">
-                      <div className="bento-recurring-title">
-                        <strong>{item.merchant}</strong>
-                        <span className="bento-cadence-tag">{item.cadence}</span>
-                        {item.hasPriceHike && (
-                          <span className="bento-hike-tag">
-                            <AlertTriangle size={11} /> +{item.priceChangePct}% hike
-                          </span>
-                        )}
+                {intelligence.recurring.recurringBills.slice(0, 6).map((item) => {
+                  const cadenceKey = `analytics.cadences.${item.cadence}`;
+                  const translatedCadence = t(cadenceKey);
+                  const cadenceLabel =
+                    translatedCadence !== cadenceKey ? translatedCadence : item.cadence;
+                  const formattedNextDate =
+                    formatLocalizedDate(item.nextExpectedDate, locale) ||
+                    item.nextExpectedDate;
+
+                  return (
+                    <div key={item.id} className="bento-recurring-row">
+                      <div className="bento-recurring-main">
+                        <div className="bento-recurring-title">
+                          <strong>{item.merchant}</strong>
+                          <span className="bento-cadence-tag">{cadenceLabel}</span>
+                          {item.hasPriceHike && (
+                            <span className="bento-hike-tag">
+                              <AlertTriangle size={11} />{" "}
+                              {t("analytics.priceHikeTag", {
+                                percent: item.priceChangePct,
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <small>
+                          {t("analytics.nextExpected", { date: formattedNextDate })}
+                          {item.dueSoon
+                            ? ` · ${t("dates.dueInShort", { count: item.daysUntilNext })}`
+                            : ""}{" "}
+                          · {t("analytics.cyclesDetected", { count: item.occurrences })}
+                        </small>
                       </div>
-                      <small>
-                        Next expected {item.nextExpectedDate}
-                        {item.dueSoon ? ` · due in ${item.daysUntilNext}d` : ""} ·{" "}
-                        {item.occurrences} cycles detected
-                      </small>
+                      <div className="bento-recurring-amt">
+                        <strong className="ll-tabular">
+                          {formatCurrency(item.latestAmount)}
+                        </strong>
+                        <small className="ll-tabular">
+                          {formatCurrency(item.annualCost)}
+                          {t("dates.perYear")}
+                        </small>
+                      </div>
                     </div>
-                    <div className="bento-recurring-amt">
-                      <strong className="ll-tabular">
-                        {formatCurrency(item.latestAmount)}
-                      </strong>
-                      <small className="ll-tabular">
-                        {formatCurrency(item.annualCost)}/yr
-                      </small>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           ) : (
-            <p className="bento-muted-note">
-              Add at least two cycles of repeating expenses (or import a bank CSV) to automatically detect recurring subscriptions and price hikes.
-            </p>
+            <p className="bento-muted-note">{t("analytics.recurringEmpty")}</p>
           )}
         </section>
 
         <section className="tek-panel">
           <div className="panel-header">
             <div>
-              <span className="section-eyebrow">BEHAVIORAL PATTERNS</span>
-              <h3>Spending triggers</h3>
+              <span className="section-eyebrow">
+                {t("analytics.behavioralPatterns")}
+              </span>
+              <h3>{t("analytics.spendingTriggers")}</h3>
             </div>
             <Activity size={19} />
           </div>
@@ -1660,10 +1796,12 @@ function Analytics() {
                     : trigger.severity === "watch"
                       ? "#facc15"
                       : "#10d990";
+                const localized = getLocalizedTrigger(trigger);
+
                 return (
                   <div key={trigger.id} className="bento-trigger-card">
                     <div className="bento-trigger-top">
-                      <strong>{trigger.label}</strong>
+                      <strong>{localized.label}</strong>
                       <span
                         className="bento-trigger-metric ll-tabular"
                         style={{ color: barColor }}
@@ -1680,15 +1818,13 @@ function Analytics() {
                         }}
                       />
                     </div>
-                    <p>{trigger.insight}</p>
+                    <p>{localized.insight}</p>
                   </div>
                 );
               })}
             </div>
           ) : (
-            <p className="bento-muted-note">
-              Log a few more transactions across weekdays and weekends to uncover behavioral spending triggers like payday drift and weekend spikes.
-            </p>
+            <p className="bento-muted-note">{t("analytics.triggersEmpty")}</p>
           )}
         </section>
       </div>
@@ -1698,8 +1834,8 @@ function Analytics() {
         <div className="tek-insight-heading">
           <Zap size={18} />
           <div>
-            <span className="tek-section-eyebrow">SUMMARY</span>
-            <h2>Key takeaways</h2>
+            <span className="tek-section-eyebrow">{t("analytics.summaryEyebrow")}</span>
+            <h2>{t("analytics.keyTakeaways")}</h2>
           </div>
         </div>
 
@@ -1712,14 +1848,16 @@ function Analytics() {
             <div>
               <h3>
                 {selectedSavings >= 0
-                  ? "Positive net savings"
-                  : "Spending exceeds income"}
+                  ? t("analytics.positiveNetSavings")
+                  : t("analytics.spendingExceedsIncome")}
               </h3>
 
               <p>
                 {selectedSavings >= 0
-                  ? `You saved ${savingsRate.toFixed(1)}% of your income over the selected period.`
-                  : `Your expenses exceeded income by ${formatCurrency(Math.abs(selectedSavings))} over the selected period.`}
+                  ? t("analytics.savedRateNote", { rate: savingsRate.toFixed(1) })
+                  : t("analytics.exceededIncomeNote", {
+                      amount: formatCurrency(Math.abs(selectedSavings)),
+                    })}
               </p>
             </div>
           </article>
@@ -1730,11 +1868,14 @@ function Analytics() {
             </span>
 
             <div>
-              <h3>Top spending category</h3>
+              <h3>{t("analytics.topSpendingCategory")}</h3>
               <p>
                 {topCategory
-                  ? `${topCategory.name} is your largest category at ${formatCurrency(topCategory.value)}.`
-                  : "No expense categories recorded in this period yet."}
+                  ? t("analytics.topCategoryNote", {
+                      category: topCategory.name,
+                      amount: formatCurrency(topCategory.value),
+                    })
+                  : t("analytics.noCategoriesRecorded")}
               </p>
             </div>
           </article>
@@ -1745,10 +1886,12 @@ function Analytics() {
             </span>
 
             <div>
-              <h3>Retained balance</h3>
+              <h3>{t("analytics.retainedBalance")}</h3>
               <p>
-                You kept {formatCurrency(selectedSavings)} after expenses during
-                the {period} period.
+                {t("analytics.retainedBalanceNote", {
+                  amount: formatCurrency(selectedSavings),
+                  period: periodLabel,
+                })}
               </p>
             </div>
           </article>

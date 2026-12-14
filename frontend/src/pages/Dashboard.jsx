@@ -26,6 +26,7 @@ import {
 } from "recharts";
 
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
 import API from "../services/api";
 import AppShell from "../components/AppShell";
 import WalletHero3D from "../components/WalletHero3D";
@@ -38,9 +39,15 @@ import {
 import {
   formatMonthLabel,
   getBudgetSpentForCurrentMonth,
-  getCurrencyLocale,
   parseTransactionDate,
 } from "../utils/budgetCategories";
+import {
+  formatLocalizedDate,
+  formatRelativeDateLabel,
+  translateCategory,
+  translateLifestyleField,
+  translatePersonaField,
+} from "../utils/localeFormat";
 
 const BENTO_BAR_COLORS = [
   "#ff5226",
@@ -51,34 +58,9 @@ const BENTO_BAR_COLORS = [
   "#fb7185",
 ];
 
-const cashFlowRangeOptions = [
-  { days: 7, label: "7 days" },
-  { days: 14, label: "2 weeks" },
-  { days: 30, label: "30 days" },
-];
-
-function formatDateGroupLabel(dateStr, locale = "en-US") {
-  const parsed = parseTransactionDate(dateStr);
-  if (!parsed) return "Recent";
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const target = new Date(parsed);
-  target.setHours(0, 0, 0, 0);
-  const diffDays = Math.round((today - target) / (1000 * 60 * 60 * 24));
-
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Yesterday";
-
-  return parsed.toLocaleDateString(locale, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
-
 function Dashboard() {
   const navigate = useNavigate();
+  const { t, locale } = useLanguage();
 
   const [cashFlowDays, setCashFlowDays] = useState(7);
   const [simOpen, setSimOpen] = useState(false);
@@ -91,14 +73,20 @@ function Dashboard() {
     budgets,
     goals,
     balance = 0,
-    currency,
     formatCurrency,
     lifestyleMode,
     lifestyleConfig,
     curatedProfile,
   } = useFinance();
 
-  const dateLocale = getCurrencyLocale(currency);
+  const cashFlowRangeOptions = useMemo(
+    () => [
+      { days: 7, label: t("dashboard.rangeDays7") },
+      { days: 14, label: t("dashboard.rangeWeeks2") },
+      { days: 30, label: t("dashboard.rangeDays30") },
+    ],
+    [t]
+  );
 
   const selectedMonthDate = useMemo(() => {
     const now = new Date();
@@ -108,9 +96,37 @@ function Dashboard() {
   const selectedMonthLabel = formatMonthLabel(
     selectedMonthDate.getFullYear(),
     selectedMonthDate.getMonth(),
-    currency
+    locale
   );
   const isCurrentMonth = monthOffset === 0;
+
+  const localizedModeLabel = translateLifestyleField(
+    lifestyleMode,
+    "label",
+    t,
+    lifestyleConfig.label
+  );
+  const localizedArchetypeName = curatedProfile?.archetypeName
+    ? translatePersonaField(
+        curatedProfile.lifestyleMode || lifestyleMode,
+        "name",
+        t,
+        curatedProfile.archetypeName
+      )
+    : "";
+  const localizedHeroTitle = curatedProfile?.heroTitle
+    ? translatePersonaField(
+        curatedProfile.lifestyleMode || lifestyleMode,
+        "heroTitle",
+        t,
+        curatedProfile.heroTitle
+      )
+    : translateLifestyleField(
+        lifestyleMode,
+        "dashboardHeroTitle",
+        t,
+        lifestyleConfig.dashboardHeroTitle
+      );
 
   const safeTransactions = useMemo(
     () => (Array.isArray(transactions) ? transactions : []),
@@ -170,12 +186,12 @@ function Dashboard() {
     });
 
     const monthlyIncome = monthlyTransactions
-      .filter((t) => String(t.type || "").toLowerCase() === "income")
-      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      .filter((tx) => String(tx.type || "").toLowerCase() === "income")
+      .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
 
     const monthlyExpenses = monthlyTransactions
-      .filter((t) => String(t.type || "").toLowerCase() === "expense")
-      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      .filter((tx) => String(tx.type || "").toLowerCase() === "expense")
+      .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
 
     // Cash flow spline series anchored to today (for current month) or end of selected month
     const anchorDate = isCurrentMonth
@@ -189,8 +205,8 @@ function Dashboard() {
         anchorDate.getMonth(),
         anchorDate.getDate() - i
       );
-      const dayTx = safeTransactions.filter((t) => {
-        const d = parseTransactionDate(t.date);
+      const dayTx = safeTransactions.filter((tx) => {
+        const d = parseTransactionDate(tx.date);
         return (
           d &&
           d.getFullYear() === day.getFullYear() &&
@@ -200,17 +216,17 @@ function Dashboard() {
       });
 
       const income = dayTx
-        .filter((t) => String(t.type || "").toLowerCase() === "income")
-        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        .filter((tx) => String(tx.type || "").toLowerCase() === "income")
+        .reduce((s, tx) => s + (Number(tx.amount) || 0), 0);
       const expense = dayTx
-        .filter((t) => String(t.type || "").toLowerCase() === "expense")
-        .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        .filter((tx) => String(tx.type || "").toLowerCase() === "expense")
+        .reduce((s, tx) => s + (Number(tx.amount) || 0), 0);
 
       cashFlowSeries.push({
         day:
           cashFlowDays === 7
-            ? day.toLocaleDateString(dateLocale, { weekday: "short" })
-            : day.toLocaleDateString(dateLocale, { day: "2-digit", month: "short" }),
+            ? formatLocalizedDate(day, locale, { weekday: "short" })
+            : formatLocalizedDate(day, locale, { day: "2-digit", month: "short" }),
         income,
         expense,
       });
@@ -218,31 +234,40 @@ function Dashboard() {
 
     // Spending breakdown by category (for colorful bar chart)
     const categoryTotals = {};
-    monthlyTransactions.forEach((t) => {
-      if (String(t.type || "").toLowerCase() !== "expense") return;
-      const cat = t.category || "Other";
-      categoryTotals[cat] = (categoryTotals[cat] || 0) + (Number(t.amount) || 0);
+    monthlyTransactions.forEach((tx) => {
+      if (String(tx.type || "").toLowerCase() !== "expense") return;
+      const cat = tx.category || "Other";
+      categoryTotals[cat] = (categoryTotals[cat] || 0) + (Number(tx.amount) || 0);
     });
 
     const spending = Object.entries(categoryTotals)
-      .map(([name, value], idx) => ({
-        name: name.length > 10 ? `${name.slice(0, 9)}…` : name,
-        fullName: name,
-        value,
-        color: BENTO_BAR_COLORS[idx % BENTO_BAR_COLORS.length],
-      }))
+      .map(([rawName, value], idx) => {
+        const localizedCat = translateCategory(rawName, t);
+        return {
+          rawName,
+          name: localizedCat.length > 10 ? `${localizedCat.slice(0, 9)}…` : localizedCat,
+          fullName: localizedCat,
+          value,
+          color: BENTO_BAR_COLORS[idx % BENTO_BAR_COLORS.length],
+        };
+      })
       .sort((a, b) => b.value - a.value);
 
-    // Fallback 6-month bar series if no monthly expense categories yet
+    // Fallback bar series if no monthly expense categories yet
+    const fallbackCategories = ["Food", "Bills", "Travel", "Shopping"];
     const barChartData =
       spending.length > 0
         ? spending.slice(0, 5)
-        : [
-            { name: "Food", fullName: "Food", value: 0, color: BENTO_BAR_COLORS[0] },
-            { name: "Bills", fullName: "Bills", value: 0, color: BENTO_BAR_COLORS[1] },
-            { name: "Travel", fullName: "Travel", value: 0, color: BENTO_BAR_COLORS[2] },
-            { name: "Shop", fullName: "Shopping", value: 0, color: BENTO_BAR_COLORS[3] },
-          ];
+        : fallbackCategories.map((cat, idx) => {
+            const localizedCat = translateCategory(cat, t);
+            return {
+              rawName: cat,
+              name: localizedCat.length > 10 ? `${localizedCat.slice(0, 9)}…` : localizedCat,
+              fullName: localizedCat,
+              value: 0,
+              color: BENTO_BAR_COLORS[idx],
+            };
+          });
 
     // Financial Health Score
     const netCashFlow = monthlyIncome - monthlyExpenses;
@@ -251,23 +276,29 @@ function Dashboard() {
 
     let financialInsight;
     if (monthlyIncome === 0 && monthlyExpenses === 0) {
-      financialInsight =
-        "Add your first income or expense to unlock live cash-flow insights and your monthly health score.";
+      financialInsight = t("dashboard.insights.empty");
     } else if (monthlyIncome === 0) {
-      financialInsight =
-        "You have expenses recorded this month without any income yet. Log your income to calculate your savings rate.";
+      financialInsight = t("dashboard.insights.noIncome", {
+        spent: formatCurrency(monthlyExpenses),
+      });
     } else if (netCashFlow < 0) {
-      financialInsight =
-        "Your monthly expenses are currently above your income. Review your top spending categories to rebalance.";
+      financialInsight = t("dashboard.insights.aboveIncome", {
+        diff: formatCurrency(Math.abs(netCashFlow)),
+      });
     } else if (savingsRate < 20) {
-      financialInsight =
-        "You're saving under 20% this month. Trimming one non-essential category can boost your monthly cushion.";
+      financialInsight = t("dashboard.insights.under20", {
+        rate: Math.round(savingsRate),
+      });
     } else if (savingsRate < 40) {
-      financialInsight =
-        "Solid pace — you're setting aside a healthy share of your income this month.";
+      financialInsight = t("dashboard.insights.solid20To40", {
+        rate: Math.round(savingsRate),
+        saved: formatCurrency(netCashFlow),
+      });
     } else {
-      financialInsight =
-        "Excellent discipline — you're saving over 40% of your monthly income.";
+      financialInsight = t("dashboard.insights.excellent40Plus", {
+        rate: Math.round(savingsRate),
+        saved: formatCurrency(netCashFlow),
+      });
     }
 
     const savingsScore =
@@ -323,16 +354,16 @@ function Dashboard() {
 
     const financialHealthStatus =
       financialHealthScore === null
-        ? "Add income & expenses"
+        ? t("dashboard.healthStatuses.addIncomeExpenses")
         : financialHealthScore >= 80
-          ? "Excellent health"
+          ? t("dashboard.healthStatuses.excellentHealth")
           : financialHealthScore >= 60
-            ? "Good standing"
+            ? t("dashboard.healthStatuses.goodStanding")
             : financialHealthScore >= 40
-              ? "Fair balance"
-              : "Needs attention";
+              ? t("dashboard.healthStatuses.fairBalance")
+              : t("dashboard.healthStatuses.needsAttention");
 
-  // Recent transactions grouped by date
+    // Recent transactions grouped by date
     const recentSorted = [...safeTransactions]
       .sort((a, b) => {
         const dA = parseTransactionDate(a.date)?.getTime() || 0;
@@ -343,7 +374,8 @@ function Dashboard() {
 
     const groupedTransactions = [];
     recentSorted.forEach((tx) => {
-      const label = formatDateGroupLabel(tx.date, dateLocale);
+      const label =
+        formatRelativeDateLabel(tx.date, locale, t) || t("dashboard.recent");
       let group = groupedTransactions.find((g) => g.label === label);
       if (!group) {
         group = { label, items: [] };
@@ -373,7 +405,16 @@ function Dashboard() {
       groupedTransactions,
       recentCount: recentSorted.length,
     };
-  }, [safeTransactions, budgetAlerts, cashFlowDays, selectedMonthDate, isCurrentMonth, dateLocale]);
+  }, [
+    safeTransactions,
+    budgetAlerts,
+    cashFlowDays,
+    selectedMonthDate,
+    isCurrentMonth,
+    locale,
+    t,
+    formatCurrency,
+  ]);
 
   // Persist current-month financial health snapshot when changed
   useEffect(() => {
@@ -434,16 +475,20 @@ function Dashboard() {
               <div className="bento-hero-copy">
                 <div className="bento-hero-top-row">
                   <span className="bento-card-label">
-                    {curatedProfile?.heroTitle || lifestyleConfig.dashboardHeroTitle}
+                    {localizedHeroTitle}
                   </span>
 
-                  <div className="ll-month-switcher" role="group" aria-label="Select month">
+                  <div
+                    className="ll-month-switcher"
+                    role="group"
+                    aria-label={t("dashboard.selectMonth")}
+                  >
                     <button
                       type="button"
                       className="ll-month-nav-btn"
                       onClick={() => setMonthOffset((m) => m - 1)}
-                      aria-label="Previous month"
-                      title="Previous month"
+                      aria-label={t("dashboard.previousMonth")}
+                      title={t("dashboard.previousMonth")}
                     >
                       <ChevronLeft size={14} />
                     </button>
@@ -453,8 +498,8 @@ function Dashboard() {
                       className="ll-month-nav-btn"
                       onClick={() => setMonthOffset((m) => Math.min(0, m + 1))}
                       disabled={isCurrentMonth}
-                      aria-label="Next month"
-                      title="Next month"
+                      aria-label={t("dashboard.nextMonth")}
+                      title={t("dashboard.nextMonth")}
                     >
                       <ChevronRight size={14} />
                     </button>
@@ -467,15 +512,17 @@ function Dashboard() {
 
                 <div className="bento-hero-summary">
                   <span>
-                    {isCurrentMonth ? "This month:" : `${selectedMonthLabel}:`}{" "}
-                    Income{" "}
+                    {isCurrentMonth
+                      ? t("dashboard.thisMonthPrefix")
+                      : `${selectedMonthLabel}:`}{" "}
+                    {t("dashboard.income")}{" "}
                     <strong className="income ll-tabular">
                       {formatCurrency(dashboardData.monthlyIncome)}
                     </strong>
                   </span>
                   <span className="bento-sep">·</span>
                   <span>
-                    Expenses{" "}
+                    {t("dashboard.expenses")}{" "}
                     <strong className="expense ll-tabular">
                       {formatCurrency(dashboardData.monthlyExpenses)}
                     </strong>
@@ -484,7 +531,7 @@ function Dashboard() {
                     <>
                       <span className="bento-sep">·</span>
                       <span>
-                        Saved{" "}
+                        {t("dashboard.savedShort")}{" "}
                         <strong className="ll-tabular">
                           {dashboardData.savingsRate.toFixed(0)}%
                         </strong>
@@ -499,14 +546,14 @@ function Dashboard() {
                     className="bento-accent-btn"
                     onClick={() => setQuickAddOpen(true)}
                   >
-                    <Plus size={15} /> Add transaction
+                    <Plus size={15} /> {t("dashboard.addTransaction")}
                   </button>
                   <button
                     type="button"
                     className="bento-sim-trigger-btn"
                     onClick={() => setSimOpen(true)}
                   >
-                    <Calculator size={14} /> Can I afford this?
+                    <Calculator size={14} /> {t("dashboard.canIAffordThis")}
                   </button>
                 </div>
               </div>
@@ -522,11 +569,15 @@ function Dashboard() {
             <section className="bento-card bento-overview-card bento-3d-card bento-stagger-2">
               <div className="bento-card-header">
                 <div>
-                  <h3>Financial overview</h3>
+                  <h3>{t("dashboard.financialOverview")}</h3>
                 </div>
 
                 <div className="bento-card-controls">
-                  <div className="bento-range-tabs" role="group" aria-label="Cash flow timeframe">
+                  <div
+                    className="bento-range-tabs"
+                    role="group"
+                    aria-label={t("dashboard.cashFlowTimeframe")}
+                  >
                     {cashFlowRangeOptions.map((option) => (
                       <button
                         key={option.days}
@@ -543,8 +594,8 @@ function Dashboard() {
                     type="button"
                     className="bento-arrow-btn"
                     onClick={() => navigate("/analytics")}
-                    aria-label="Open full analytics"
-                    title="View detailed analytics"
+                    aria-label={t("dashboard.openFullAnalytics")}
+                    title={t("dashboard.viewDetailedAnalytics")}
                   >
                     <ArrowUpRight size={16} />
                   </button>
@@ -555,19 +606,23 @@ function Dashboard() {
                 {/* Left: Smooth Multi-Line Trend */}
                 <div className="bento-chart-slot">
                   <div className="bento-chart-caption">
-                    <span>Cash flow ({cashFlowDays} days)</span>
+                    <span>
+                      {t("dashboard.cashFlowDays", { days: cashFlowDays })}
+                    </span>
                     <div className="bento-inline-legend">
                       <span>
-                        <i style={{ background: "#10d990" }} /> Income
+                        <i style={{ background: "#10d990" }} />{" "}
+                        {t("dashboard.income")}
                       </span>
                       <span>
-                        <i style={{ background: "#9b6dff" }} /> Expenses
+                        <i style={{ background: "#9b6dff" }} />{" "}
+                        {t("dashboard.expenses")}
                       </span>
                     </div>
                   </div>
 
                   <div className="bento-chart-canvas">
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height="100%" debounce={50}>
                       <AreaChart
                         data={dashboardData.cashFlowSeries}
                         margin={{ top: 10, right: 8, left: -18, bottom: 0 }}
@@ -612,7 +667,7 @@ function Dashboard() {
                         <Area
                           type="monotone"
                           dataKey="income"
-                          name="Income"
+                          name={t("dashboard.income")}
                           stroke="#10d990"
                           strokeWidth={2.8}
                           fillOpacity={1}
@@ -621,7 +676,7 @@ function Dashboard() {
                         <Area
                           type="monotone"
                           dataKey="expense"
-                          name="Expenses"
+                          name={t("dashboard.expenses")}
                           stroke="#9b6dff"
                           strokeWidth={2.8}
                           fillOpacity={1}
@@ -635,17 +690,18 @@ function Dashboard() {
                 {/* Right: Multi-Color Rounded Vertical Bar Chart */}
                 <div className="bento-chart-slot">
                   <div className="bento-chart-caption">
-                    <span>Top spending categories</span>
+                    <span>{t("dashboard.topSpendingCategories")}</span>
                     {dashboardData.savingsRate !== null && (
                       <span className="bento-mini-delta ll-tabular">
-                        {dashboardData.savingsRate >= 0 ? "+" : ""}
-                        {dashboardData.savingsRate.toFixed(1)}% saved
+                        {t("dashboard.savedPctDelta", {
+                          value: `${dashboardData.savingsRate >= 0 ? "+" : ""}${dashboardData.savingsRate.toFixed(1)}`,
+                        })}
                       </span>
                     )}
                   </div>
 
                   <div className="bento-chart-canvas">
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer width="100%" height="100%" debounce={50}>
                       <BarChart
                         data={dashboardData.barChartData}
                         margin={{ top: 10, right: 6, left: -18, bottom: 0 }}
@@ -671,7 +727,7 @@ function Dashboard() {
                         <Tooltip
                           formatter={(val, _name, item) => [
                             formatCurrency(val),
-                            item?.payload?.fullName || "Spent",
+                            item?.payload?.fullName || t("dashboard.spentLabel"),
                           ]}
                           cursor={{ fill: "rgba(255,255,255,0.04)" }}
                           contentStyle={{
@@ -685,7 +741,7 @@ function Dashboard() {
                         <Bar dataKey="value" radius={[8, 8, 8, 8]} maxBarSize={32}>
                           {dashboardData.barChartData.map((entry, idx) => (
                             <Cell
-                              key={entry.fullName || idx}
+                              key={entry.rawName || idx}
                               fill={entry.value > 0 ? entry.color : "#232329"}
                             />
                           ))}
@@ -701,13 +757,13 @@ function Dashboard() {
           {/* 3. RIGHT COLUMN: RECENT TRANSACTIONS (DATE-GROUPED) */}
           <section className="bento-card bento-transactions-card bento-3d-card bento-stagger-3">
             <div className="bento-card-header">
-              <h3>Recent transactions</h3>
+              <h3>{t("dashboard.recentTransactions")}</h3>
               <button
                 type="button"
                 className="bento-arrow-btn"
                 onClick={() => navigate("/transactions")}
-                aria-label="View all transactions"
-                title="Open all transactions"
+                aria-label={t("dashboard.viewAllTransactions")}
+                title={t("dashboard.openAllTransactions")}
               >
                 <ArrowUpRight size={16} />
               </button>
@@ -716,14 +772,14 @@ function Dashboard() {
             {dashboardData.recentCount === 0 ? (
               <div className="bento-empty-state">
                 <Receipt size={28} />
-                <strong>No transactions yet</strong>
-                <p>Record your first income or expense to see live activity here.</p>
+                <strong>{t("dashboard.noTransactionsYet")}</strong>
+                <p>{t("dashboard.noTransactionsHint")}</p>
                 <button
                   type="button"
                   className="bento-accent-btn"
                   onClick={() => navigate("/transactions")}
                 >
-                  <Plus size={15} /> Add transaction
+                  <Plus size={15} /> {t("dashboard.addTransaction")}
                 </button>
               </div>
             ) : (
@@ -757,8 +813,10 @@ function Dashboard() {
                             </span>
 
                             <div className="bento-tx-info">
-                              <strong>{item.title || "Untitled"}</strong>
-                              <span>{item.category || "Other"}</span>
+                              <strong>{item.title || t("dashboard.untitled")}</strong>
+                              <span>
+                                {translateCategory(item.category || "Other", t)}
+                              </span>
                             </div>
 
                             <div className="bento-tx-amount-col">
@@ -788,9 +846,11 @@ function Dashboard() {
             <div className="bento-card-header">
               <div>
                 <h3>
-                  {curatedProfile?.archetypeName
-                    ? `${curatedProfile.archetypeName} hub`
-                    : `${lifestyleConfig.label} hub & insights`}
+                  {localizedArchetypeName
+                    ? t("dashboard.archetypeHub", { name: localizedArchetypeName })
+                    : t("dashboard.lifestyleHubInsights", {
+                        name: localizedModeLabel,
+                      })}
                 </h3>
               </div>
               <div className="bento-card-controls">
@@ -798,8 +858,8 @@ function Dashboard() {
                   type="button"
                   className="bento-arrow-btn"
                   onClick={() => navigate("/goals")}
-                  aria-label="Open goals"
-                  title="View goals & budgets"
+                  aria-label={t("dashboard.openGoals")}
+                  title={t("dashboard.viewGoalsBudgets")}
                 >
                   <ArrowUpRight size={16} />
                 </button>
@@ -822,9 +882,11 @@ function Dashboard() {
                       <Sparkles size={15} />
                     </span>
                     <div>
-                      <strong>Monthly insight</strong>
+                      <strong>{t("dashboard.monthlyInsight")}</strong>
                       <small>
-                        {curatedProfile?.archetypeName || lifestyleConfig.label} summary
+                        {t("dashboard.summarySubtitle", {
+                          name: localizedArchetypeName || localizedModeLabel,
+                        })}
                       </small>
                     </div>
                   </div>
@@ -838,12 +900,14 @@ function Dashboard() {
                     </span>
                     <div>
                       <strong>
-                        {topGoal ? topGoal.name : "Savings goals"}
+                        {topGoal ? topGoal.name : t("dashboard.savingsGoals")}
                       </strong>
                       <small>
                         {topGoal
-                          ? `${Math.round(topGoalPct)}% completed`
-                          : "Plan a target"}
+                          ? t("dashboard.pctCompleted", {
+                              percent: Math.round(topGoalPct),
+                            })
+                          : t("dashboard.planATarget")}
                       </small>
                     </div>
                   </div>
@@ -851,9 +915,18 @@ function Dashboard() {
                   {topGoal ? (
                     <>
                       <p className="ll-tabular">
-                        {formatCurrency(topGoal.saved)} saved out of{" "}
-                        {formatCurrency(topGoal.target)} target
-                        {topGoal.deadline ? ` · Due ${topGoal.deadline}` : ""}.
+                        {t("dashboard.goalSavedProgress", {
+                          saved: formatCurrency(topGoal.saved),
+                          target: formatCurrency(topGoal.target),
+                        })}
+                        {topGoal.deadline
+                          ? t("dashboard.goalDueSuffix", {
+                              date:
+                                formatLocalizedDate(topGoal.deadline, locale) ||
+                                topGoal.deadline,
+                            })
+                          : ""}
+                        .
                       </p>
                       <div className="bento-bar-track">
                         <div
@@ -868,10 +941,13 @@ function Dashboard() {
                   ) : (
                     <p>
                       {dashboardData.topSpendingCategory
-                        ? `Your highest expense category this month is ${dashboardData.topSpendingCategory.fullName} (${formatCurrency(
-                            dashboardData.topSpendingCategory.value
-                          )}).`
-                        : "Set your first savings goal to track progress right from your dashboard."}
+                        ? t("dashboard.topExpenseHint", {
+                            category: dashboardData.topSpendingCategory.fullName,
+                            amount: formatCurrency(
+                              dashboardData.topSpendingCategory.value
+                            ),
+                          })
+                        : t("dashboard.firstGoalHint")}
                     </p>
                   )}
                 </article>
@@ -882,13 +958,13 @@ function Dashboard() {
           {/* 4. BOTTOM RIGHT: FINANCIAL HEALTH SEMICIRCLE GAUGE */}
           <section className="bento-card bento-health-card bento-3d-card bento-stagger-5">
             <div className="bento-card-header">
-              <h3>Financial health</h3>
+              <h3>{t("dashboard.financialHealth")}</h3>
               <button
                 type="button"
                 className="bento-arrow-btn"
                 onClick={() => navigate("/analytics")}
-                aria-label="View financial health analytics"
-                title="View detailed score breakdown"
+                aria-label={t("dashboard.viewHealthAnalytics")}
+                title={t("dashboard.viewScoreBreakdown")}
               >
                 <ArrowUpRight size={16} />
               </button>

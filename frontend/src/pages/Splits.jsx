@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Users,
   ArrowRight,
@@ -16,6 +16,8 @@ import {
 
 import API from "../services/api";
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
+import { formatLocalizedDate, translateCategory } from "../utils/localeFormat";
 import AppShell from "../components/AppShell";
 import ConfirmModal from "../components/ConfirmModal";
 
@@ -28,6 +30,11 @@ function getInitials(name) {
 
 function Splits() {
   const { formatCurrency, currency, showToast, reloadFinanceData } = useFinance();
+  const { t, locale } = useLanguage();
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const [loading, setLoading] = useState(true);
   const [groups, setGroups] = useState([]);
@@ -109,7 +116,7 @@ function Splits() {
         console.error("Could not load splits:", err);
         if (active) {
           showToast(
-            err.response?.data?.message || "Could not load group splits.",
+            err.response?.data?.message || tRef.current("splits.toasts.loadError"),
             "error"
           );
         }
@@ -141,7 +148,7 @@ function Splits() {
     } catch (err) {
       console.error("Could not switch split group:", err);
       showToast(
-        err.response?.data?.message || "Could not load selected group.",
+        err.response?.data?.message || t("splits.toasts.switchError"),
         "error"
       );
     } finally {
@@ -164,11 +171,11 @@ function Splits() {
         setShowNewGroupInput(false);
         setExactShares({});
         setSplitMode("equal");
-        showToast("Group created.", "success");
+        showToast(t("splits.toasts.groupCreated"), "success");
       }
     } catch (err) {
       showToast(
-        err.response?.data?.message || "Unable to create group.",
+        err.response?.data?.message || t("splits.toasts.groupCreateError"),
         "error"
       );
     } finally {
@@ -189,11 +196,11 @@ function Splits() {
       if (res.data?.success) {
         applySplitPayload(res.data);
         setNewMemberName("");
-        showToast("Group member added.", "success");
+        showToast(t("splits.toasts.memberAdded"), "success");
       }
     } catch (err) {
       showToast(
-        err.response?.data?.message || "Unable to add group member.",
+        err.response?.data?.message || t("splits.toasts.memberAddError"),
         "error"
       );
     } finally {
@@ -246,20 +253,20 @@ function Splits() {
       !paidByMemberId ||
       splitMemberIds.length === 0
     ) {
-      showToast(
-        "Enter a title, positive amount, payer, and at least one participant.",
-        "error"
-      );
+      showToast(t("splits.toasts.expenseValidation"), "error");
       return;
     }
 
     if (splitMode === "exact" && Math.abs(exactDiff) > 0.05) {
+      const diffLabel =
+        exactDiff > 0
+          ? t("splits.amountLeft", { amount: formatCurrency(exactDiff) })
+          : t("splits.amountOver", { amount: formatCurrency(Math.abs(exactDiff)) });
       showToast(
-        `Exact amounts must add up to ${formatCurrency(numericAmount)} (${
-          exactDiff > 0
-            ? `${formatCurrency(exactDiff)} left`
-            : `${formatCurrency(Math.abs(exactDiff))} over`
-        }).`,
+        t("splits.toasts.exactMismatch", {
+          total: formatCurrency(numericAmount),
+          diff: diffLabel,
+        }),
         "error"
       );
       return;
@@ -299,17 +306,14 @@ function Splits() {
 
         if (res.data.personalTransactionAdded) {
           await reloadFinanceData();
-          showToast(
-            "Shared expense logged & your share added to Transactions.",
-            "success"
-          );
+          showToast(t("splits.toasts.expenseLoggedSynced"), "success");
         } else {
-          showToast("Shared expense logged & balances updated.", "success");
+          showToast(t("splits.toasts.expenseLogged"), "success");
         }
       }
     } catch (err) {
       showToast(
-        err.response?.data?.message || "Unable to log shared expense.",
+        err.response?.data?.message || t("splits.toasts.expenseLogError"),
         "error"
       );
     } finally {
@@ -330,13 +334,17 @@ function Splits() {
       if (res.data?.success) {
         applySplitPayload(res.data);
         showToast(
-          `Settled ${formatCurrency(settlement.amount)} from ${settlement.fromName} to ${settlement.toName}.`,
+          t("splits.toasts.settledToast", {
+            amount: formatCurrency(settlement.amount),
+            from: settlement.fromName,
+            to: settlement.toName,
+          }),
           "success"
         );
       }
     } catch (err) {
       showToast(
-        err.response?.data?.message || "Unable to record settlement.",
+        err.response?.data?.message || t("splits.toasts.settleError"),
         "error"
       );
     } finally {
@@ -360,17 +368,17 @@ function Splits() {
         applySplitPayload(res.data);
         showToast(
           pendingDelete.kind === "group"
-            ? "Group deleted."
+            ? t("splits.toasts.groupDeleted")
             : pendingDelete.kind === "member"
-              ? "Member removed."
-              : "Shared expense deleted.",
+              ? t("splits.toasts.memberRemoved")
+              : t("splits.toasts.expenseDeleted"),
           "success"
         );
       }
       setPendingDelete(null);
     } catch (err) {
       showToast(
-        err.response?.data?.message || "Unable to delete item.",
+        err.response?.data?.message || t("splits.toasts.deleteError"),
         "error"
       );
     } finally {
@@ -383,14 +391,20 @@ function Splits() {
       ? numericTotal / splitMemberIds.length
       : 0;
 
+  const sharedBillsCount = expenses.filter((e) => !e.isSettlement).length;
+  const activeGroupLabel = activeGroup?.name || t("splits.thisGroupFallback");
+
   return (
     <AppShell
       activePage="Splits"
-      title="Group Splits & Settlement"
-      subtitle="Keep roommates, family, and trips in separate groups — split bills equally or by exact amounts."
+      title={t("splits.pageTitle")}
+      subtitle={t("splits.pageSubtitle")}
     >
       {/* MULTI-GROUP SWITCHER BAR */}
-      <section className="ll-split-groups-bar" aria-label="Split groups">
+      <section
+        className="ll-split-groups-bar"
+        aria-label={t("splits.groupsAriaLabel")}
+      >
         <div className="ll-split-groups-tabs">
           {groups.map((grp) => {
             const isActive = grp.id === activeGroupId;
@@ -411,8 +425,8 @@ function Splits() {
                   <button
                     type="button"
                     className="ll-split-group-del-btn"
-                    title={`Delete ${grp.name} group`}
-                    aria-label={`Delete ${grp.name} group`}
+                    title={t("splits.deleteGroupAria", { name: grp.name })}
+                    aria-label={t("splits.deleteGroupAria", { name: grp.name })}
                     onClick={() =>
                       setPendingDelete({
                         kind: "group",
@@ -434,7 +448,7 @@ function Splits() {
             <input
               type="text"
               autoFocus
-              placeholder="e.g. Weekend Trip, Roommates"
+              placeholder={t("splits.newGroupPlaceholder")}
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
               maxLength={60}
@@ -445,7 +459,7 @@ function Splits() {
               className="bento-accent-btn compact"
               disabled={creatingGroup}
             >
-              {creatingGroup ? "Creating..." : "Create"}
+              {creatingGroup ? t("splits.creating") : t("common.create")}
             </button>
             <button
               type="button"
@@ -454,7 +468,7 @@ function Splits() {
                 setShowNewGroupInput(false);
                 setNewGroupName("");
               }}
-              aria-label="Cancel new group"
+              aria-label={t("splits.cancelNewGroupAria")}
             >
               <X size={15} />
             </button>
@@ -465,7 +479,7 @@ function Splits() {
             className="bento-tool-btn compact"
             onClick={() => setShowNewGroupInput(true)}
           >
-            <FolderPlus size={15} /> New group
+            <FolderPlus size={15} /> {t("splits.addGroup")}
           </button>
         )}
       </section>
@@ -478,13 +492,17 @@ function Splits() {
               <Wallet size={19} />
             </span>
             <span className="tek-stat-change">
-              {(activeGroup?.name || "GROUP").toUpperCase()}
+              {activeGroup?.name
+                ? activeGroup.name
+                : t("splits.groupBadgeFallback")}
             </span>
           </div>
-          <span className="tek-stat-label">TOTAL SHARED SPEND</span>
+          <span className="tek-stat-label">{t("splits.totalSharedSpend")}</span>
           <h2 className="ll-tabular">{formatCurrency(totalSharedSpend)}</h2>
           <div className="tek-stat-foot">
-            Across {expenses.filter((e) => !e.isSettlement).length} shared bills
+            {sharedBillsCount === 1
+              ? t("splits.acrossSharedBillSingular")
+              : t("splits.acrossSharedBills", { count: sharedBillsCount })}
           </div>
         </div>
 
@@ -493,12 +511,14 @@ function Splits() {
             <span className="tek-stat-icon income">
               <Users size={19} />
             </span>
-            <span className="tek-stat-change">PARTICIPANTS</span>
+            <span className="tek-stat-change">
+              {t("splits.participantsBadge")}
+            </span>
           </div>
-          <span className="tek-stat-label">GROUP MEMBERS</span>
+          <span className="tek-stat-label">{t("splits.groupMembersLabel")}</span>
           <h2 className="ll-tabular">{members.length}</h2>
           <div className="tek-stat-foot">
-            In {activeGroup?.name || "this group"}
+            {t("splits.inGroup", { group: activeGroupLabel })}
           </div>
         </div>
 
@@ -507,14 +527,18 @@ function Splits() {
             <span className="tek-stat-icon expense">
               <Scale size={19} />
             </span>
-            <span className="tek-stat-change">SETTLEMENTS</span>
+            <span className="tek-stat-change">
+              {t("splits.settlementsBadge")}
+            </span>
           </div>
-          <span className="tek-stat-label">TRANSFERS NEEDED</span>
+          <span className="tek-stat-label">
+            {t("splits.transfersNeededLabel")}
+          </span>
           <h2 className="ll-tabular">{settlements.length}</h2>
           <div className="tek-stat-foot">
             {settlements.length === 0
-              ? "Everyone is settled up"
-              : "Fewest payments to clear all balances"}
+              ? t("splits.allSettled")
+              : t("splits.fewestPayments")}
           </div>
         </div>
       </section>
@@ -526,27 +550,29 @@ function Splits() {
           <section className="bento-card bento-3d-card bento-stagger-4">
             <div className="bento-card-header">
               <div>
-                <h3>Who pays whom</h3>
+                <h3>{t("splits.whoPaysWhom")}</h3>
                 <p className="bento-subtle-text">
-                  The fewest transfers needed so everyone gets paid back.
+                  {t("splits.whoPaysWhomDesc")}
                 </p>
               </div>
               <span className="bento-algo-badge">
-                <Sparkles size={13} /> Simplified
+                <Sparkles size={13} /> {t("splits.simplifiedBadge")}
               </span>
             </div>
 
             {loading ? (
-              <p className="bento-subtle-text">Calculating balances...</p>
+              <p className="bento-subtle-text">
+                {t("splits.calculatingBalances")}
+              </p>
             ) : settlements.length === 0 ? (
               <div className="bento-settled-box">
                 <CheckCircle2 size={24} />
                 <div>
-                  <strong>All balances are settled!</strong>
+                  <strong>{t("splits.allBalancesSettledTitle")}</strong>
                   <p>
                     {members.length < 2
-                      ? "Add at least two group members and log a shared expense to compute splits."
-                      : "No pending transfers needed right now."}
+                      ? t("splits.needTwoMembersForSplits")
+                      : t("splits.noPendingTransfers")}
                   </p>
                 </div>
               </div>
@@ -574,7 +600,9 @@ function Splits() {
                             {s.toName}
                           </strong>
                           <span className="ll-tabular">
-                            Owes {formatCurrency(s.amount)}
+                            {t("splits.owesAmount", {
+                              amount: formatCurrency(s.amount),
+                            })}
                           </span>
                         </div>
                       </div>
@@ -586,7 +614,7 @@ function Splits() {
                         disabled={Boolean(settlingKey)}
                       >
                         <CheckCircle2 size={14} />
-                        {isSettling ? "Settling..." : "Mark settled"}
+                        {isSettling ? t("splits.settling") : t("splits.markSettled")}
                       </button>
                     </div>
                   );
@@ -599,9 +627,9 @@ function Splits() {
           <section className="bento-card bento-3d-card bento-stagger-5">
             <div className="bento-card-header">
               <div>
-                <h3>Group members &amp; net balances</h3>
+                <h3>{t("splits.membersBalancesTitle")}</h3>
                 <p className="bento-subtle-text">
-                  Add people in &ldquo;{activeGroup?.name || "this group"}&rdquo;.
+                  {t("splits.addPeopleInGroup", { group: activeGroupLabel })}
                 </p>
               </div>
             </div>
@@ -609,7 +637,7 @@ function Splits() {
             <form className="bento-add-member-form" onSubmit={handleAddMember}>
               <input
                 type="text"
-                placeholder="Add member name (e.g. Alex, Maya, Jordan)"
+                placeholder={t("splits.memberInputPlaceholder")}
                 value={newMemberName}
                 onChange={(e) => setNewMemberName(e.target.value)}
                 maxLength={60}
@@ -620,14 +648,13 @@ function Splits() {
                 className="bento-accent-btn"
                 disabled={addingMember}
               >
-                <UserPlus size={15} /> {addingMember ? "Adding..." : "Add"}
+                <UserPlus size={15} />{" "}
+                {addingMember ? t("splits.adding") : t("common.add")}
               </button>
             </form>
 
             {memberBalances.length === 0 ? (
-              <p className="bento-subtle-text">
-                No members in this group yet. Add yourself and a friend to get started.
-              </p>
+              <p className="bento-subtle-text">{t("splits.noMembersYet")}</p>
             ) : (
               <div className="bento-member-list">
                 {memberBalances.map((m) => {
@@ -655,17 +682,21 @@ function Splits() {
                       <div className="bento-member-right">
                         <span className={`bento-net-pill ll-tabular ${statusClass}`}>
                           {m.netBalance > 0.01
-                            ? `Gets back ${formatCurrency(m.netBalance)}`
+                            ? t("splits.getsBackAmount", {
+                                amount: formatCurrency(m.netBalance),
+                              })
                             : m.netBalance < -0.01
-                              ? `Owes ${formatCurrency(Math.abs(m.netBalance))}`
-                              : "Settled"}
+                              ? t("splits.owesAmount", {
+                                  amount: formatCurrency(Math.abs(m.netBalance)),
+                                })
+                              : t("splits.settledPill")}
                         </span>
 
                         <button
                           type="button"
                           className="tek-delete-button"
-                          aria-label={`Remove ${m.name}`}
-                          title="Remove member"
+                          aria-label={t("splits.removeMemberAria", { name: m.name })}
+                          title={t("splits.removeMember")}
                           onClick={() =>
                             setPendingDelete({
                               kind: "member",
@@ -691,9 +722,9 @@ function Splits() {
           <section className="bento-card bento-3d-card bento-stagger-4">
             <div className="bento-card-header">
               <div>
-                <h3>Log shared expense</h3>
+                <h3>{t("splits.logSharedExpenseTitle")}</h3>
                 <p className="bento-subtle-text">
-                  Split equally or enter exact amounts per person.
+                  {t("splits.logSharedExpenseDesc")}
                 </p>
               </div>
             </div>
@@ -702,25 +733,29 @@ function Splits() {
               <div className="bento-settled-box">
                 <Users size={22} />
                 <div>
-                  <strong>Add at least 2 members first</strong>
-                  <p>Once two or more people are in this group, you can split any shared bill here.</p>
+                  <strong>{t("splits.addTwoMembersFirstTitle")}</strong>
+                  <p>{t("splits.addTwoMembersFirstDesc")}</p>
                 </div>
               </div>
             ) : (
               <form className="bento-split-form" onSubmit={handleCreateExpense}>
                 <div className="bento-split-form-row">
                   <label>
-                    <span>Description</span>
+                    <span>{t("splits.descriptionLabel")}</span>
                     <input
                       type="text"
-                      placeholder="e.g. Airbnb Villa, Dinner, Utilities"
+                      placeholder={t("splits.descriptionPlaceholder")}
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       required
                     />
                   </label>
                   <label>
-                    <span>Total Amount ({currency || "USD"})</span>
+                    <span>
+                      {t("splits.totalAmountLabel", {
+                        currency: currency || "USD",
+                      })}
+                    </span>
                     <input
                       type="number"
                       min="0.01"
@@ -735,7 +770,7 @@ function Splits() {
 
                 <div className="bento-split-form-row three">
                   <label>
-                    <span>Paid by</span>
+                    <span>{t("splits.paidBy")}</span>
                     <select
                       value={paidByMemberId}
                       onChange={(e) => setPaidByMemberId(e.target.value)}
@@ -750,23 +785,29 @@ function Splits() {
                   </label>
 
                   <label>
-                    <span>Category</span>
+                    <span>{t("splits.categoryLabel")}</span>
                     <select
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
                     >
-                      {["Shared", "Housing", "Dining", "Groceries", "Travel", "Events", "Utilities"].map(
-                        (cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        )
-                      )}
+                      {[
+                        "Shared",
+                        "Housing",
+                        "Dining",
+                        "Groceries",
+                        "Travel",
+                        "Events",
+                        "Utilities",
+                      ].map((cat) => (
+                        <option key={cat} value={cat}>
+                          {translateCategory(cat, t)}
+                        </option>
+                      ))}
                     </select>
                   </label>
 
                   <label>
-                    <span>Date</span>
+                    <span>{t("splits.dateLabel")}</span>
                     <input
                       type="date"
                       value={date}
@@ -778,26 +819,32 @@ function Splits() {
 
                 {/* SPLIT MODE TOGGLE */}
                 <div className="ll-split-mode-row">
-                  <div className="bento-range-tabs" role="group" aria-label="Split method">
+                  <div
+                    className="bento-range-tabs"
+                    role="group"
+                    aria-label={t("splits.splitMethodAria")}
+                  >
                     <button
                       type="button"
                       className={splitMode === "equal" ? "active" : ""}
                       onClick={() => handleSwitchSplitMode("equal")}
                     >
-                      Split equally
+                      {t("splits.splitEqually")}
                     </button>
                     <button
                       type="button"
                       className={splitMode === "exact" ? "active" : ""}
                       onClick={() => handleSwitchSplitMode("exact")}
                     >
-                      Exact amounts
+                      {t("splits.exactSplit")}
                     </button>
                   </div>
 
                   {splitMode === "equal" && perPersonPreview > 0 && (
                     <strong className="ll-split-preview-amt ll-tabular">
-                      {formatCurrency(perPersonPreview)} / person
+                      {t("splits.perPerson", {
+                        amount: formatCurrency(perPersonPreview),
+                      })}
                     </strong>
                   )}
 
@@ -808,10 +855,14 @@ function Splits() {
                       }`}
                     >
                       {Math.abs(exactDiff) <= 0.05
-                        ? "Matches total"
+                        ? t("splits.matchesTotal")
                         : exactDiff > 0
-                          ? `${formatCurrency(exactDiff)} left`
-                          : `${formatCurrency(Math.abs(exactDiff))} over`}
+                          ? t("splits.amountLeft", {
+                              amount: formatCurrency(exactDiff),
+                            })
+                          : t("splits.amountOver", {
+                              amount: formatCurrency(Math.abs(exactDiff)),
+                            })}
                     </strong>
                   )}
                 </div>
@@ -819,7 +870,9 @@ function Splits() {
                 <div className="bento-split-participants">
                   <div className="bento-split-participants-head">
                     <span>
-                      Participants ({splitMemberIds.length} selected)
+                      {t("splits.participantsSelected", {
+                        count: splitMemberIds.length,
+                      })}
                     </span>
                   </div>
 
@@ -877,12 +930,12 @@ function Splits() {
                       checked={logPersonalShare}
                       onChange={(e) => setLogPersonalShare(e.target.checked)}
                     />
-                    <span>Also add my share to my personal Transactions</span>
+                    <span>{t("splits.syncShareLabel")}</span>
                   </label>
 
                   {logPersonalShare && members.length > 0 && (
                     <label className="ll-personal-member-pick">
-                      <span>Count share for:</span>
+                      <span>{t("splits.countShareFor")}</span>
                       <select
                         value={personalMemberId}
                         onChange={(e) => setPersonalMemberId(e.target.value)}
@@ -905,7 +958,9 @@ function Splits() {
                   disabled={savingExpense}
                 >
                   <Plus size={16} />
-                  {savingExpense ? "Saving split..." : "Add shared expense"}
+                  {savingExpense
+                    ? t("splits.savingSplit")
+                    : t("splits.addExpense")}
                 </button>
               </form>
             )}
@@ -914,57 +969,73 @@ function Splits() {
           {/* SHARED EXPENSE HISTORY */}
           <section className="bento-card bento-3d-card bento-stagger-5">
             <div className="bento-card-header">
-              <h3>Shared ledger</h3>
+              <h3>{t("splits.sharedLedgerTitle")}</h3>
               <span className="tek-record-count">
-                {expenses.length} ENTRIES
+                {expenses.length === 1
+                  ? t("splits.entriesCountSingular")
+                  : t("splits.entriesCount", { count: expenses.length })}
               </span>
             </div>
 
             {expenses.length === 0 ? (
               <div className="bento-empty-mini">
                 <Receipt size={22} />
-                <p>No shared bills recorded in this group yet.</p>
+                <p>{t("splits.noSharedBills")}</p>
               </div>
             ) : (
               <div className="bento-shared-history">
-                {expenses.map((exp) => (
-                  <div
-                    key={exp.id}
-                    className={`bento-shared-item ${exp.isSettlement ? "is-settlement" : ""}`}
-                  >
-                    <div className="bento-shared-main">
-                      <strong>{exp.title}</strong>
-                      <span>
-                        {exp.isSettlement
-                          ? `Recorded settlement · ${exp.date}`
-                          : `Paid by ${exp.paidByName} · ${
-                              exp.splitMode === "exact" ? "Custom split" : "Equal split"
-                            } (${exp.splitMemberNames.join(", ")}) · ${exp.date}`}
-                      </span>
-                    </div>
+                {expenses.map((exp) => {
+                  const formattedExpDate =
+                    formatLocalizedDate(exp.date, locale) || exp.date;
+                  return (
+                    <div
+                      key={exp.id}
+                      className={`bento-shared-item ${exp.isSettlement ? "is-settlement" : ""}`}
+                    >
+                      <div className="bento-shared-main">
+                        <strong>{exp.title}</strong>
+                        <span>
+                          {exp.isSettlement
+                            ? t("splits.recordedSettlementMeta", {
+                                date: formattedExpDate,
+                              })
+                            : t("splits.sharedExpenseMeta", {
+                                payer: exp.paidByName,
+                                mode:
+                                  exp.splitMode === "exact"
+                                    ? t("splits.customSplitTag")
+                                    : t("splits.equalSplitTag"),
+                                members: exp.splitMemberNames.join(", "),
+                                date: formattedExpDate,
+                              })}
+                        </span>
+                      </div>
 
-                    <div className="bento-shared-right">
-                      <strong className="ll-tabular">
-                        {formatCurrency(exp.amount)}
-                      </strong>
-                      <button
-                        type="button"
-                        className="tek-delete-button"
-                        aria-label={`Delete ${exp.title}`}
-                        title="Delete entry"
-                        onClick={() =>
-                          setPendingDelete({
-                            kind: "expense",
-                            id: exp.id,
-                            label: exp.title,
-                          })
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <div className="bento-shared-right">
+                        <strong className="ll-tabular">
+                          {formatCurrency(exp.amount)}
+                        </strong>
+                        <button
+                          type="button"
+                          className="tek-delete-button"
+                          aria-label={t("splits.deleteEntryAria", {
+                            title: exp.title,
+                          })}
+                          title={t("splits.deleteEntryTitle")}
+                          onClick={() =>
+                            setPendingDelete({
+                              kind: "expense",
+                              id: exp.id,
+                              label: exp.title,
+                            })
+                          }
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -975,19 +1046,25 @@ function Splits() {
         open={Boolean(pendingDelete)}
         title={
           pendingDelete?.kind === "group"
-            ? "Delete Split Group"
+            ? t("splits.confirmDeleteGroupTitleFull")
             : pendingDelete?.kind === "member"
-              ? "Remove Group Member"
-              : "Delete Shared Entry"
+              ? t("splits.confirmRemoveMemberTitle")
+              : t("splits.confirmDeleteEntryTitle")
         }
         message={
           pendingDelete?.kind === "group"
-            ? `Delete the "${pendingDelete.label}" group and all its members and shared bills?`
+            ? t("splits.confirmDeleteGroupMsgFull", {
+                name: pendingDelete.label,
+              })
             : pendingDelete?.kind === "member"
-              ? `Remove "${pendingDelete.label}" from this group? Any bills paid by them will also be removed.`
-              : `Permanently delete "${pendingDelete?.label || "this entry"}"?`
+              ? t("splits.confirmRemoveMemberMsg", {
+                  name: pendingDelete.label,
+                })
+              : t("splits.confirmDeleteEntryMsg", {
+                  title: pendingDelete?.label || t("splits.thisEntryFallback"),
+                })
         }
-        confirmLabel="Remove"
+        confirmLabel={t("splits.removeConfirm")}
         danger
         loading={deleting}
         onConfirm={handleConfirmDelete}

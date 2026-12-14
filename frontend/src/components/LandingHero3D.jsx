@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { useLanguage } from "../context/LanguageContext";
 
 function createRoundedRectShape(width, height, radius) {
   const x = -width / 2;
@@ -217,6 +218,7 @@ export default function LandingHero3D({ viewMode = "overview" }) {
     orbitPitch: 0,
   });
 
+  const { t } = useLanguage();
   const [webglReady, setWebglReady] = useState(true);
 
   useEffect(() => {
@@ -258,6 +260,8 @@ export default function LandingHero3D({ viewMode = "overview" }) {
     renderer.setSize(width, height, false);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.domElement.style.position = "absolute";
+    renderer.domElement.style.inset = "0";
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.display = "block";
@@ -759,24 +763,35 @@ export default function LandingHero3D({ viewMode = "overview" }) {
       onContextRestored
     );
 
-    // ResizeObserver for crisp viewport sizing
-    const resizeObserver = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const nextW = Math.max(240, Math.round(entry.contentRect.width));
-      const nextH = Math.max(240, Math.round(entry.contentRect.height));
-      camera.aspect = nextW / nextH;
-      camera.updateProjectionMatrix();
-      renderer.setSize(nextW, nextH, false);
-    });
-    resizeObserver.observe(mount);
-
     const gl = renderer.getContext();
     let disposed = false;
     let rafId = 0;
+    let resizeRafId = 0;
     let timerId = 0;
+    let lastW = width;
+    let lastH = height;
     let introProgress = 0;
     const clock = new THREE.Clock();
+
+    // ResizeObserver for crisp viewport sizing (deferred to rAF to avoid loop notifications)
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry || disposed) return;
+      const nextW = Math.max(240, Math.round(entry.contentRect.width));
+      const nextH = Math.max(240, Math.round(entry.contentRect.height));
+      if (nextW === lastW && nextH === lastH) return;
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        if (disposed) return;
+        lastW = nextW;
+        lastH = nextH;
+        camera.aspect = nextW / nextH;
+        camera.updateProjectionMatrix();
+        renderer.setSize(nextW, nextH, false);
+      });
+    });
+    resizeObserver.observe(mount);
 
     function afterDraw(cb) {
       if (disposed) return;
@@ -1019,6 +1034,7 @@ export default function LandingHero3D({ viewMode = "overview" }) {
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      cancelAnimationFrame(resizeRafId);
       window.clearTimeout(timerId);
       resizeObserver.disconnect();
       stage.removeEventListener("pointerdown", onPointerDown);
@@ -1047,11 +1063,17 @@ export default function LandingHero3D({ viewMode = "overview" }) {
 
   if (!webglReady) {
     return (
-      <div className="ll-hero3d-fallback" role="img" aria-label="LifeLedger architectural finance overview">
+      <div
+        className="ll-hero3d-fallback"
+        role="img"
+        aria-label={t("a11y.hero3dFallbackLabel")}
+      >
         <div className="ll-hero3d-fallback-card">
-          <span className="ll-hero3d-fallback-label">LifeLedger Vault</span>
+          <span className="ll-hero3d-fallback-label">
+            {t("welcome.cards.vaultLabel")}
+          </span>
           <strong>$24,860.40</strong>
-          <small>+14.2% monthly savings pace</small>
+          <small>{t("welcome.cards.monthlySavingsPaceSample")}</small>
         </div>
         <div className="ll-hero3d-fallback-bars" aria-hidden="true">
           <span style={{ height: "34%" }} />
@@ -1069,7 +1091,7 @@ export default function LandingHero3D({ viewMode = "overview" }) {
     <div
       ref={stageRef}
       className="ll-hero3d-stage"
-      aria-label="Interactive 3D LifeLedger financial sculpture. Drag to orbit."
+      aria-label={t("a11y.hero3dLabel")}
     >
       <div ref={mountRef} className="ll-hero3d-canvas" />
     </div>

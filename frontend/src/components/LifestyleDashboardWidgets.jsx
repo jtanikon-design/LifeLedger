@@ -11,8 +11,25 @@ import {
 
 import API from "../services/api";
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
 import { classifyFamilyExpenseBucket } from "../config/lifestyles";
 import { parseTransactionDate } from "../utils/budgetCategories";
+
+const PRESET_LABEL_KEYS = {
+  "Coffee / Snack": "dashboard.widgets.presets.coffeeSnack",
+  Transit: "dashboard.widgets.presets.transit",
+  Groceries: "dashboard.widgets.presets.groceries",
+  "Campus Canteen": "dashboard.widgets.presets.campusCanteen",
+  "Textbooks & Print": "dashboard.widgets.presets.textbooksPrint",
+  "Bus / Metro Pass": "dashboard.widgets.presets.busMetroPass",
+  "Hostel / PG": "dashboard.widgets.presets.hostelPg",
+  "Allowance / Stipend": "dashboard.widgets.presets.allowanceStipend",
+  "Venue & Stay": "dashboard.widgets.presets.venueStay",
+  "Brunch & Drinks": "dashboard.widgets.presets.brunchDrinks",
+  "Decor & Props": "dashboard.widgets.presets.decorProps",
+  "Spa & Activity": "dashboard.widgets.presets.spaActivity",
+  "Squad Contribution": "dashboard.widgets.presets.squadContribution",
+};
 
 function getTodayIso() {
   const now = new Date();
@@ -41,6 +58,7 @@ export function LifestyleFocusPanel({
   budgetAlerts,
 }) {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const {
     transactions,
     balance,
@@ -157,9 +175,14 @@ export function LifestyleFocusPanel({
           },
         ];
 
+  const getLocalizedPresetLabel = (rawLabel) => {
+    const key = PRESET_LABEL_KEYS[rawLabel];
+    return key ? t(key) : rawLabel;
+  };
+
   const openPreset = (preset) => {
     setActivePreset(preset.label);
-    setQuickTitle(preset.title);
+    setQuickTitle(getLocalizedPresetLabel(preset.label));
     setQuickAmount(String(preset.suggestedAmount));
     setQuickCategory(preset.category);
     setQuickType(preset.type);
@@ -204,16 +227,16 @@ export function LifestyleFocusPanel({
       <div className="bento-nested-panel">
         <div className="bento-nested-head">
           <div>
-            <h4>Daily safe-to-spend</h4>
-            <p>{daysLeft} days left this month</p>
+            <h4>{t("dashboard.widgets.dailySafeToSpend")}</h4>
+            <p>{t("dashboard.widgets.daysLeftThisMonth", { count: daysLeft })}</p>
           </div>
           <strong className="bento-highlight-num ll-tabular">
             {formatCurrency(dailySafe)}
-            <small>/day</small>
+            <small>{t("dates.perDay")}</small>
           </strong>
         </div>
 
-        <p className="bento-micro-label">Quick-log everyday spending</p>
+        <p className="bento-micro-label">{t("dashboard.widgets.quickLogEveryday")}</p>
         <div className="bento-chip-row">
           {dailyQuickPresets.map((preset) => (
             <button
@@ -222,7 +245,7 @@ export function LifestyleFocusPanel({
               className={`bento-chip-btn ${activePreset === preset.label ? "active" : ""}`}
               onClick={() => openPreset(preset)}
             >
-              <Plus size={13} /> {preset.label}
+              <Plus size={13} /> {getLocalizedPresetLabel(preset.label)}
             </button>
           ))}
         </div>
@@ -233,7 +256,7 @@ export function LifestyleFocusPanel({
               type="text"
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
-              placeholder="Description"
+              placeholder={t("transactions.description")}
               required
             />
             <input
@@ -242,11 +265,11 @@ export function LifestyleFocusPanel({
               step="any"
               value={quickAmount}
               onChange={(e) => setQuickAmount(e.target.value)}
-              placeholder="Amount"
+              placeholder={t("transactions.amount")}
               required
             />
             <button type="submit" className="bento-accent-btn" disabled={savingQuick}>
-              {savingQuick ? "Saving..." : "Log"}
+              {savingQuick ? t("common.saving") : t("dashboard.widgets.logButton")}
             </button>
           </form>
         )}
@@ -260,8 +283,8 @@ export function LifestyleFocusPanel({
       <div className="bento-nested-panel">
         <div className="bento-nested-head">
           <div>
-            <h4>50 / 30 / 20 Allocation</h4>
-            <p>Automatic monthly spending balance</p>
+            <h4>{t("dashboard.widgets.allocationTitle")}</h4>
+            <p>{t("dashboard.widgets.allocationSubtitle")}</p>
           </div>
           <div className="bento-nested-head-actions">
             <button
@@ -269,14 +292,14 @@ export function LifestyleFocusPanel({
               className="bento-small-pill-btn"
               onClick={() => navigate("/splits")}
             >
-              Splits
+              {t("nav.splits")}
             </button>
             <button
               type="button"
               className="bento-small-pill-btn"
               onClick={() => navigate("/budgets")}
             >
-              Budgets
+              {t("nav.budgets")}
             </button>
           </div>
         </div>
@@ -284,7 +307,7 @@ export function LifestyleFocusPanel({
         <div className="bento-mini-bars">
           <div className="bento-mini-bar-row">
             <div className="bento-mini-bar-top">
-              <span>Essentials (50%)</span>
+              <span>{t("dashboard.widgets.essentialsLabel")}</span>
               <strong className="ll-tabular">
                 {familyAllocation.essentialsPct}% · {formatCurrency(familyAllocation.essentials)}
               </strong>
@@ -302,7 +325,7 @@ export function LifestyleFocusPanel({
 
           <div className="bento-mini-bar-row">
             <div className="bento-mini-bar-top">
-              <span>Lifestyle (30%)</span>
+              <span>{t("dashboard.widgets.lifestyleLabel")}</span>
               <strong className="ll-tabular">
                 {familyAllocation.lifestylePct}% · {formatCurrency(familyAllocation.lifestyle)}
               </strong>
@@ -320,7 +343,7 @@ export function LifestyleFocusPanel({
 
           <div className="bento-mini-bar-row">
             <div className="bento-mini-bar-top">
-              <span>Savings (20%)</span>
+              <span>{t("dashboard.widgets.savingsLabel")}</span>
               <strong className="ll-tabular">
                 {familyAllocation.savingsPct}% · {formatCurrency(familyAllocation.savings)}
               </strong>
@@ -350,10 +373,16 @@ export function LifestyleFocusPanel({
       <div className="bento-nested-panel">
         <div className="bento-nested-head">
           <div>
-            <h4>Live group splits</h4>
+            <h4>{t("dashboard.widgets.liveGroupSplits")}</h4>
             <p>
-              {members.length} member{members.length === 1 ? "" : "s"} ·{" "}
-              {formatCurrency(sharedTotal)} shared
+              {members.length === 1
+                ? t("dashboard.widgets.memberSharedSingular", {
+                    amount: formatCurrency(sharedTotal),
+                  })
+                : t("dashboard.widgets.membersShared", {
+                    count: members.length,
+                    amount: formatCurrency(sharedTotal),
+                  })}
             </p>
           </div>
           <button
@@ -361,7 +390,7 @@ export function LifestyleFocusPanel({
             className="bento-small-pill-btn"
             onClick={() => navigate("/splits")}
           >
-            Open Splits <ArrowRight size={12} />
+            {t("dashboard.widgets.openSplits")} <ArrowRight size={12} />
           </button>
         </div>
 
@@ -370,8 +399,8 @@ export function LifestyleFocusPanel({
             {members.length >= 2 ? <CheckCircle2 size={20} /> : <Users size={20} />}
             <p>
               {members.length >= 2
-                ? "All group balances are settled up."
-                : "Add friends or family in Splits to calculate minimum transfers."}
+                ? t("dashboard.widgets.allSettledUp")
+                : t("dashboard.widgets.addMembersHint")}
             </p>
           </div>
         ) : (
@@ -400,28 +429,28 @@ export function LifestyleFocusPanel({
     <div className="bento-nested-panel">
       <div className="bento-nested-head">
         <div>
-          <h4>Active budgets</h4>
-          <p>Monthly spending caps</p>
+          <h4>{t("dashboard.widgets.activeBudgets")}</h4>
+          <p>{t("dashboard.widgets.monthlySpendingCaps")}</p>
         </div>
         <button
           type="button"
           className="bento-small-pill-btn"
           onClick={() => navigate("/budgets")}
         >
-          Manage
+          {t("dashboard.widgets.manage")}
         </button>
       </div>
 
       {budgetAlerts.length === 0 ? (
         <div className="bento-empty-mini">
           <Wallet size={20} />
-          <p>No budgets yet. Create one to keep spending on track.</p>
+          <p>{t("dashboard.widgets.noBudgetsYet")}</p>
           <button
             type="button"
             className="bento-small-pill-btn"
             onClick={() => navigate("/budgets")}
           >
-            Create budget
+            {t("dashboard.widgets.createBudget")}
           </button>
         </div>
       ) : (
@@ -446,7 +475,10 @@ export function LifestyleFocusPanel({
                     <div>
                       <strong>{b.name}</strong>
                       <small className="ll-tabular">
-                        {formatCurrency(b.spent)} of {formatCurrency(b.limit)}
+                        {t("dashboard.widgets.spentOfLimit", {
+                          spent: formatCurrency(b.spent),
+                          limit: formatCurrency(b.limit),
+                        })}
                       </small>
                     </div>
                   </div>

@@ -85,15 +85,28 @@ async function createGeminiClient(options = {}) {
   return { ai, Type, ThinkingLevel };
 }
 
+const PRIMARY_QUOTA_COOLDOWN_MS = 2 * 60 * 1000;
+let primaryCooldownUntil = 0;
+
+function isQuotaError(err) {
+  const status = Number(err?.status || err?.response?.status) || 0;
+  const msg = String(err?.message || "").toLowerCase();
+  return (
+    status === 429 ||
+    msg.includes("quota") ||
+    msg.includes("rate limit") ||
+    msg.includes("resource exhausted") ||
+    msg.includes("resource_exhausted")
+  );
+}
+
 function isTransientError(err) {
   const status = Number(err?.status || err?.response?.status) || 0;
   const msg = String(err?.message || "").toLowerCase();
-  if ([503, 429, 504, 408].includes(status)) return true;
+  if (isQuotaError(err)) return true;
+  if ([503, 504, 408].includes(status)) return true;
   if (
     msg.includes("unavailable") ||
-    msg.includes("rate limit") ||
-    msg.includes("quota") ||
-    msg.includes("resource exhausted") ||
     msg.includes("overloaded") ||
     msg.includes("high demand") ||
     msg.includes("timeout") ||
@@ -104,38 +117,57 @@ function isTransientError(err) {
   return false;
 }
 
+function getOrderedModels() {
+  if (Date.now() < primaryCooldownUntil) {
+    return [FALLBACK_MODEL];
+  }
+  return [PRIMARY_MODEL, FALLBACK_MODEL];
+}
+
+function buildModelConfig(modelName, config) {
+  if (!config || typeof config !== "object") return config;
+  if (modelName === FALLBACK_MODEL && "thinkingConfig" in config) {
+    const rest = { ...config };
+    delete rest.thinkingConfig;
+    return rest;
+  }
+  return config;
+}
+
 async function generateContentWithRetryAndFallback(ai, requestParams) {
-  const modelsToTry = [PRIMARY_MODEL, FALLBACK_MODEL];
+  const modelsToTry = getOrderedModels();
   let lastError = null;
 
   for (const modelName of modelsToTry) {
     let attempts = 0;
-    const maxRetries = modelName === PRIMARY_MODEL ? 2 : 1;
+    const maxRetries = 1;
 
     while (attempts <= maxRetries) {
       try {
         const response = await ai.models.generateContent({
           ...requestParams,
           model: modelName,
+          config: buildModelConfig(modelName, requestParams.config),
         });
         return response;
       } catch (err) {
         lastError = err;
         attempts++;
+        if (modelName === PRIMARY_MODEL && isQuotaError(err)) {
+          primaryCooldownUntil = Date.now() + PRIMARY_QUOTA_COOLDOWN_MS;
+          break;
+        }
         if (!isTransientError(err) || attempts > maxRetries) {
           break;
         }
-        const delay = Math.pow(2, attempts - 1) * 1000;
-        await new Promise((resolve) => setTimeout(resolve, delay));
+        await new Promise((resolve) => setTimeout(resolve, 600 * attempts));
       }
     }
 
     if (modelName === PRIMARY_MODEL && isTransientError(lastError)) {
-      console.warn(`Primary model ${PRIMARY_MODEL} encountered transient error. Falling back to ${FALLBACK_MODEL}...`);
       continue;
-    } else {
-      break;
     }
+    break;
   }
 
   throw lastError;
@@ -288,6 +320,7 @@ async function buildUserFinancialContext(userId) {
   return {
     userName: userRow?.name || "User",
     currency,
+    preferredLanguage: normalizeOutputLanguage(prefRow?.language),
     archetype:
       curatedProfile?.archetypeName || prefRow?.lifestyle_mode || "Individual",
     currentDate: now.toISOString().slice(0, 10),
@@ -727,9 +760,8 @@ router.post("/transcribe-voice", aiScanLimiter, async (req, res) => {
           ],
         },
       });
-    } catch (transcribeErr) {
-      console.error("Transcribe model error:", transcribeErr);
-      // Fallback transcription attempt with PRIMARY_MODEL -> FALLBACK_MODEL if transcribe model overloaded
+    } catch {
+      // Fallback transcription attempt with PRIMARY_MODEL -> FALLBACK_MODEL if transcribe model is unavailable
       transcribeRes = await generateContentWithRetryAndFallback(ai, {
         contents: {
           parts: [
@@ -797,7 +829,7 @@ const ALLOWED_ROUTES = new Set([
 
 router.post("/chat", aiScanLimiter, async (req, res) => {
   try {
-    const { message, history } = req.body || {};
+    const { message, history, language } = req.body || {};
     if (
       typeof message !== "string" ||
       !message.trim() ||
@@ -811,9 +843,19 @@ router.post("/chat", aiScanLimiter, async (req, res) => {
 
     const { ai, Type, ThinkingLevel } = await createGeminiClient();
     const context = await buildUserFinancialContext(req.user.id);
+    const outputLanguage = normalizeOutputLanguage(
+      language || context.preferredLanguage
+    );
+    const langSpec = SUPPORTED_OUTPUT_LANGUAGES[outputLanguage];
 
     const systemInstruction = `You are LifeLedger AI Coach — a sharp, warm, human-sounding personal finance coach built inside the user's dashboard.
 ALWAYS ground answers in their real numbers from the snapshot below using ${context.currency} formatting.
+OUTPUT LANGUAGE REQUIREMENT (${langSpec.code} — ${langSpec.label}):
+- Write EVERY user-facing text field ("summary", "findings[].title", "findings[].detail", "actionSteps[]", "quickLinkLabel", and "followUps[]") naturally in ${langSpec.scriptInstruction}.
+- Use Western digits (0-9) for monetary figures, dates, and percentages so numbers stay clean and scannable.
+- Keep "severity" strictly one of: "good", "warning", or "danger".
+- Keep "quickLinkRoute" strictly one of: "/budgets", "/analytics", "/goals", "/splits", or "/transactions" (or empty string).
+- Preserve the brand name "LifeLedger" and user-entered transaction/merchant/goal names naturally without inventing fake data.
 LIVE USER FINANCIAL SNAPSHOT (JSON):
 ${JSON.stringify(context)}`;
 
@@ -833,22 +875,22 @@ ${JSON.stringify(context)}`;
           }))
       : [];
 
-    const modelsToTry = [PRIMARY_MODEL, FALLBACK_MODEL];
+    const modelsToTry = getOrderedModels();
     let lastError = null;
     let response = null;
 
     for (const modelName of modelsToTry) {
       let attempts = 0;
-      const maxRetries = modelName === PRIMARY_MODEL ? 2 : 1;
+      const maxRetries = 1;
 
       while (attempts <= maxRetries) {
         try {
           const chat = ai.chats.create({
             model: modelName,
             history: sanitizedHistory,
-            config: {
+            config: buildModelConfig(modelName, {
               systemInstruction,
-              thinkingConfig: modelName === PRIMARY_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
               responseMimeType: "application/json",
               responseSchema: {
                 type: Type.OBJECT,
@@ -874,7 +916,7 @@ ${JSON.stringify(context)}`;
                 },
                 required: ["summary", "findings", "actionSteps", "followUps"],
               },
-            },
+            }),
           });
 
           response = await chat.sendMessage({ message: message.trim() });
@@ -884,11 +926,14 @@ ${JSON.stringify(context)}`;
         } catch (err) {
           lastError = err;
           attempts++;
+          if (modelName === PRIMARY_MODEL && isQuotaError(err)) {
+            primaryCooldownUntil = Date.now() + PRIMARY_QUOTA_COOLDOWN_MS;
+            break;
+          }
           if (!isTransientError(err) || attempts > maxRetries) {
             break;
           }
-          const delay = Math.pow(2, attempts - 1) * 1000;
-          await new Promise((resolve) => setTimeout(resolve, delay));
+          await new Promise((resolve) => setTimeout(resolve, 600 * attempts));
         }
       }
 
@@ -896,11 +941,9 @@ ${JSON.stringify(context)}`;
         break;
       }
       if (modelName === PRIMARY_MODEL && isTransientError(lastError)) {
-        console.warn(`Primary chat model ${PRIMARY_MODEL} encountered transient error. Falling back to ${FALLBACK_MODEL}...`);
         continue;
-      } else {
-        break;
       }
+      break;
     }
 
     if (!response || !response.text) {
@@ -920,26 +963,26 @@ ${JSON.stringify(context)}`;
       ? parsed.findings
           .slice(0, 3)
           .map((f) => ({
-            title: String(f?.title || "").trim().slice(0, 60),
-            metric: String(f?.metric || "").trim().slice(0, 28),
+            title: String(f?.title || "").trim().slice(0, 80),
+            metric: String(f?.metric || "").trim().slice(0, 32),
             severity:
               f?.severity === "danger" || f?.severity === "warning"
                 ? f.severity
                 : "good",
-            detail: String(f?.detail || "").trim().slice(0, 180),
+            detail: String(f?.detail || "").trim().slice(0, 240),
           }))
           .filter((f) => f.title && f.detail)
       : [];
 
     const actionSteps = Array.isArray(parsed.actionSteps)
       ? parsed.actionSteps
-          .map((s) => String(s || "").trim().slice(0, 160))
+          .map((s) => String(s || "").trim().slice(0, 220))
           .filter(Boolean)
           .slice(0, 3)
       : [];
     const followUps = Array.isArray(parsed.followUps)
       ? parsed.followUps
-          .map((s) => String(s || "").trim().slice(0, 90))
+          .map((s) => String(s || "").trim().slice(0, 120))
           .filter(Boolean)
           .slice(0, 3)
       : [];
@@ -948,7 +991,7 @@ ${JSON.stringify(context)}`;
     const quickLink =
       ALLOWED_ROUTES.has(rawRoute) && String(parsed.quickLinkLabel || "").trim()
         ? {
-            label: String(parsed.quickLinkLabel).trim().slice(0, 36),
+            label: String(parsed.quickLinkLabel).trim().slice(0, 56),
             route: rawRoute,
           }
         : null;

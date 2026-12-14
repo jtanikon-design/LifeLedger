@@ -11520,6 +11520,62 @@ html[data-lifestyle] .tek-settings-info-block {
   color: #ff7a73;
 }
 
+.ll-landing-lang-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ll-landing-lang-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bento-muted);
+  white-space: nowrap;
+}
+
+.ll-landing-lang-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--bento-border);
+}
+
+.ll-landing-lang-btn {
+  padding: 6px 12px;
+  min-height: 32px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--bento-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ll-landing-lang-btn:hover {
+  color: var(--bento-text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ll-landing-lang-btn.active {
+  background: var(--bento-accent);
+  color: #ffffff;
+}
+
+.ll-landing-lang-btn:focus-visible,
+.ll-voice-demo-tab:focus-visible {
+  outline: 2px solid var(--bento-accent);
+  outline-offset: 2px;
+}
+
 .ll-landing-meta-line {
   display: flex;
   align-items: center;
@@ -11564,6 +11620,8 @@ html[data-lifestyle] .tek-settings-info-block {
 }
 
 .ll-hero3d-canvas {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   height: 100%;
   min-height: 500px;
@@ -11881,6 +11939,97 @@ html[data-lifestyle] .tek-settings-info-block {
   color: var(--bento-accent);
 }
 
+/* Multilingual Voice Smart Fill interactive Bento detail */
+.ll-structural-voice {
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid var(--bento-border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ll-voice-demo-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--bento-border);
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ll-voice-demo-tab {
+  padding: 6px 12px;
+  min-height: 32px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--bento-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    color 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ll-voice-demo-tab:hover {
+  color: var(--bento-text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ll-voice-demo-tab.active {
+  background: var(--bento-accent-soft);
+  color: var(--bento-text);
+}
+
+.ll-structural-voice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.ll-structural-voice-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ll-voice-spoken-quote {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bento-text);
+  line-height: 1.5;
+}
+
+.ll-voice-meta-note {
+  font-size: 12.5px;
+  color: var(--bento-muted);
+}
+
+.ll-coach-sample-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0 4px;
+}
+
+.ll-coach-sample-finding {
+  font-size: 13px;
+  color: var(--bento-text);
+  font-weight: 500;
+}
+
+.ll-coach-sample-action {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
 /* Interactive Workspace Explorer */
 .ll-arch-panel {
   border-radius: 18px;
@@ -12195,6 +12344,11 @@ html[data-lifestyle] .tek-settings-info-block {
     grid-template-columns: 1fr;
   }
 
+  .ll-structural-voice-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
   .ll-landing-cta-band {
     padding: 24px 20px;
   }
@@ -12311,4 +12465,156 @@ html[data-lifestyle] .tek-settings-info-block {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--bento-income);
+}
+
+/* =========================================================
+   INDIC SCRIPT TYPOGRAPHY SAFEGUARDS (te-IN & hi-IN)
+   Strictly scoped to Telugu & Hindi locales so Latin/English
+   typography and layouts remain completely unchanged.
+========================================================= */
+
+html[lang="te-IN"],
+html[lang="hi-IN"] {
+  font-feature-settings: "kern" 1, "liga" 1;
+}
+
+html[lang="te-IN"] body,
+html[lang="te-IN"] body *:not(code):not(pre),
+html[lang="hi-IN"] body,
+html[lang="hi-IN"] body *:not(code):not(pre) {
+  font-family: var(--font-sans);
+  letter-spacing: 0 !important;
+}
+
+html[lang="te-IN"] h1,
+html[lang="te-IN"] h2,
+html[lang="te-IN"] h3,
+html[lang="te-IN"] h4,
+html[lang="hi-IN"] h1,
+html[lang="hi-IN"] h2,
+html[lang="hi-IN"] h3,
+html[lang="hi-IN"] h4 {
+  line-height: 1.38;
+}
+
+html[lang="te-IN"] p,
+html[lang="te-IN"] li,
+html[lang="hi-IN"] p,
+html[lang="hi-IN"] li {
+  line-height: 1.65;
+}
+
+html[lang="te-IN"] button,
+html[lang="te-IN"] .bento-pill-link,
+html[lang="te-IN"] .tek-category-tag,
+html[lang="te-IN"] .bento-cadence-tag,
+html[lang="te-IN"] .bento-hike-tag,
+html[lang="hi-IN"] button,
+html[lang="hi-IN"] .bento-pill-link,
+html[lang="hi-IN"] .tek-category-tag,
+html[lang="hi-IN"] .bento-cadence-tag,
+html[lang="hi-IN"] .bento-hike-tag {
+  line-height: 1.45;
+}
+
+html[lang="te-IN"] .section-eyebrow,
+html[lang="te-IN"] .tek-section-eyebrow,
+html[lang="te-IN"] .tek-section-label,
+html[lang="te-IN"] .bento-page-kicker,
+html[lang="te-IN"] .bento-micro-label,
+html[lang="te-IN"] .tek-inventory-header,
+html[lang="te-IN"] .tek-modal form label,
+html[lang="te-IN"] .tek-category-tag,
+html[lang="te-IN"] .bento-cadence-tag,
+html[lang="te-IN"] .bento-hike-tag,
+html[lang="te-IN"] .ll-tx-submeta,
+html[lang="te-IN"] .tek-record-count,
+html[lang="te-IN"] .bento-ml-badge,
+html[lang="hi-IN"] .section-eyebrow,
+html[lang="hi-IN"] .tek-section-eyebrow,
+html[lang="hi-IN"] .tek-section-label,
+html[lang="hi-IN"] .bento-page-kicker,
+html[lang="hi-IN"] .bento-micro-label,
+html[lang="hi-IN"] .tek-inventory-header,
+html[lang="hi-IN"] .tek-modal form label,
+html[lang="hi-IN"] .tek-category-tag,
+html[lang="hi-IN"] .bento-cadence-tag,
+html[lang="hi-IN"] .bento-hike-tag,
+html[lang="hi-IN"] .ll-tx-submeta,
+html[lang="hi-IN"] .tek-record-count,
+html[lang="hi-IN"] .bento-ml-badge {
+  font-size: 12px;
+  line-height: 1.5;
+  text-transform: none;
+}
+
+html[lang="te-IN"] small,
+html[lang="hi-IN"] small {
+  font-size: clamp(12px, 0.78em, 13px);
+  line-height: 1.5;
+}
+
+/* Phase 3: Auth password visibility control & compact language selector */
+.auth-card form button.auth-password-toggle {
+  width: auto !important;
+  min-width: 32px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  margin-top: 0 !important;
+  padding: 0 6px !important;
+  border: none !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: var(--bento-muted) !important;
+  box-shadow: none !important;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.auth-card form button.auth-password-toggle:hover,
+.auth-card form button.auth-password-toggle:focus-visible {
+  color: var(--bento-text) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  filter: none !important;
+}
+
+.auth-lang-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.auth-lang-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--bento-border-strong);
+  background: var(--bento-nested);
+  color: var(--bento-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.auth-lang-btn:hover {
+  color: var(--bento-text);
+  border-color: var(--bento-border-strong);
+  background: var(--bento-elevated);
+}
+
+.auth-lang-btn.active {
+  border-color: var(--bento-accent);
+  background: var(--bento-accent);
+  color: #ffffff;
+}
+
+.survey-language-row {
+  margin-bottom: 12px;
 }

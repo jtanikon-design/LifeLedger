@@ -15,6 +15,7 @@ async function connectDatabase() {
   }
 
   try {
+    let usingMemoryServer = false;
     if (!mongoUri) {
       if (isProduction) {
         throw new Error("MONGODB_URI is required in production.");
@@ -22,10 +23,12 @@ async function connectDatabase() {
       console.log("No MONGODB_URI provided. Starting local MongoMemoryServer for development/preview...");
       const mongoServer = await MongoMemoryServer.create();
       mongoUri = mongoServer.getUri();
+      usingMemoryServer = true;
     }
 
     await mongoose.connect(mongoUri, {
       serverSelectionTimeoutMS: 5000,
+      ...(usingMemoryServer ? { retryWrites: false } : {}),
     });
     console.log("LifeLedger connected to MongoDB successfully");
   } catch (error) {
@@ -39,6 +42,7 @@ async function connectDatabase() {
         const fallbackUri = mongoServer.getUri();
         await mongoose.connect(fallbackUri, {
           serverSelectionTimeoutMS: 5000,
+          retryWrites: false,
         });
         console.log("LifeLedger connected to local MongoMemoryServer successfully");
       } catch (fallbackError) {

@@ -4,7 +4,8 @@
 ========================================= */
 
 :root {
-  font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "DM Sans", "Noto Sans Telugu", "Noto Sans Devanagari", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-sans);
   color: #f4f4f5;
   background: #09090b;
 
@@ -34,15 +35,28 @@ html {
   font-size: 16px;
 }
 
+html[lang="te-IN"] {
+  --font-sans: "Plus Jakarta Sans", "DM Sans", "Noto Sans Telugu", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+html[lang="hi-IN"] {
+  --font-sans: "Plus Jakarta Sans", "DM Sans", "Noto Sans Devanagari", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
   background: #09090b;
   color: #f4f4f5;
-  font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.55;
   text-align: left;
+}
+
+html[lang="te-IN"] body,
+html[lang="hi-IN"] body {
+  line-height: 1.65;
 }
 
 #root {
@@ -73,7 +87,7 @@ h3,
 h4,
 h5,
 h6 {
-  font-family: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-sans);
   color: inherit;
   margin: 0;
   letter-spacing: -0.02em;

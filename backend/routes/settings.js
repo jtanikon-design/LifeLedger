@@ -29,6 +29,9 @@ const defaultPreferences = {
 };
 
 const allowedLifestyleModes = ["individual", "student", "family", "bachelorette"];
+const allowedCurrencies = ["INR", "USD", "EUR", "GBP"];
+const allowedThemes = ["dark", "light"];
+const allowedLanguages = ["en-IN", "te-IN", "hi-IN"];
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const CURRENCY_RATES_FROM_USD = {
@@ -131,7 +134,9 @@ function formatPreferences(preferences) {
     curated_profile: curatedProfile,
     curatedProfile: curatedProfile,
     survey_completed: Boolean(preferences.survey_completed),
-    language: preferences.language || "en-IN",
+    language: allowedLanguages.includes(preferences.language)
+      ? preferences.language
+      : "en-IN",
   };
 }
 
@@ -252,6 +257,7 @@ router.get("/preferences", async (req, res) => {
 
 router.put("/preferences", async (req, res) => {
   try {
+    const body = req.body || {};
     const {
       currency = "USD",
       theme = "dark",
@@ -260,12 +266,12 @@ router.put("/preferences", async (req, res) => {
       budgetAlerts = true,
       goalAlerts = true,
       weeklyReport = false,
-      language = "en-IN",
-    } = req.body || {};
+      language,
+    } = body;
 
-    const allowedCurrencies = ["INR", "USD", "EUR", "GBP"];
-    const allowedThemes = ["dark", "light"];
-    const allowedLanguages = ["en-IN", "te-IN", "hi-IN"];
+    const hasLanguageInput =
+      Object.prototype.hasOwnProperty.call(body, "language") &&
+      language !== undefined;
 
     if (
       typeof currency !== "string" ||
@@ -274,8 +280,8 @@ router.put("/preferences", async (req, res) => {
       !allowedThemes.includes(theme) ||
       typeof lifestyleMode !== "string" ||
       !allowedLifestyleModes.includes(lifestyleMode) ||
-      typeof language !== "string" ||
-      !allowedLanguages.includes(language) ||
+      (hasLanguageInput &&
+        (typeof language !== "string" || !allowedLanguages.includes(language))) ||
       typeof notifications !== "boolean" ||
       typeof budgetAlerts !== "boolean" ||
       typeof goalAlerts !== "boolean" ||
@@ -288,6 +294,11 @@ router.put("/preferences", async (req, res) => {
 
     const existingPref = await Preferences.findOne({ user_id: req.user.id }).lean();
     const previousCurrency = existingPref?.currency || null;
+    const resolvedLanguage = hasLanguageInput
+      ? language
+      : allowedLanguages.includes(existingPref?.language)
+        ? existingPref.language
+        : "en-IN";
 
     const currencyConverted = await convertUserMonetaryData(
       req.user.id,
@@ -305,7 +316,7 @@ router.put("/preferences", async (req, res) => {
         budget_alerts: budgetAlerts,
         goal_alerts: goalAlerts,
         weekly_report: weeklyReport,
-        language,
+        language: resolvedLanguage,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     ).lean();
@@ -326,14 +337,32 @@ router.put("/preferences", async (req, res) => {
 
 router.post("/survey", async (req, res) => {
   try {
-    const { answers = {}, currency, skip = false } = req.body || {};
-    const allowedCurrencies = ["INR", "USD", "EUR", "GBP"];
+    const body = req.body || {};
+    const { answers = {}, currency, language, skip = false } = body;
+
+    const hasLanguageInput =
+      Object.prototype.hasOwnProperty.call(body, "language") &&
+      language !== undefined;
+
+    if (
+      hasLanguageInput &&
+      (typeof language !== "string" || !allowedLanguages.includes(language))
+    ) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid language preference." });
+    }
 
     const existing = await Preferences.findOne({ user_id: req.user.id }).lean();
     const safeCurrency =
       typeof currency === "string" && allowedCurrencies.includes(currency)
         ? currency
         : existing?.currency || "USD";
+    const safeLanguage = hasLanguageInput
+      ? language
+      : allowedLanguages.includes(existing?.language)
+        ? existing.language
+        : "en-IN";
 
     if (skip) {
       const updated = await Preferences.findOneAndUpdate(
@@ -342,10 +371,15 @@ router.post("/survey", async (req, res) => {
           currency: safeCurrency,
           theme: "dark",
           lifestyle_mode: existing?.lifestyle_mode || "individual",
-          notifications: true,
-          budget_alerts: true,
-          goal_alerts: true,
-          weekly_report: false,
+          notifications:
+            existing?.notifications !== undefined ? Boolean(existing.notifications) : true,
+          budget_alerts:
+            existing?.budget_alerts !== undefined ? Boolean(existing.budget_alerts) : true,
+          goal_alerts:
+            existing?.goal_alerts !== undefined ? Boolean(existing.goal_alerts) : true,
+          weekly_report:
+            existing?.weekly_report !== undefined ? Boolean(existing.weekly_report) : false,
+          language: safeLanguage,
           survey_completed: true,
         },
         { upsert: true, new: true, setDefaultsOnInsert: true }
@@ -389,6 +423,7 @@ router.post("/survey", async (req, res) => {
         theme: "dark",
         lifestyle_mode: curated.lifestyleMode,
         curated_profile: curated,
+        language: safeLanguage,
         survey_completed: true,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }

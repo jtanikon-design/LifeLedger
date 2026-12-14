@@ -4,16 +4,21 @@ import { Box, LogOut, Plus, Settings, Sparkles } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
+import {
+  translateLifestyleField,
+  translatePersonaField,
+} from "../utils/localeFormat";
 import NotificationBell from "./NotificationBell";
 import QuickAddTransactionModal from "./QuickAddTransactionModal";
 
 const NAV_ITEMS = [
-  { name: "Overview", label: "Dashboard", path: "/" },
-  { name: "Transactions", label: "Transactions", path: "/transactions" },
-  { name: "Budgets", label: "Budgets", path: "/budgets" },
-  { name: "Splits", label: "Splits", path: "/splits" },
-  { name: "Analytics", label: "Analytics", path: "/analytics" },
-  { name: "Goals", label: "Goals", path: "/goals" },
+  { name: "Overview", labelKey: "nav.dashboard", path: "/" },
+  { name: "Transactions", labelKey: "nav.transactions", path: "/transactions" },
+  { name: "Budgets", labelKey: "nav.budgets", path: "/budgets" },
+  { name: "Splits", labelKey: "nav.splits", path: "/splits" },
+  { name: "Analytics", labelKey: "nav.analytics", path: "/analytics" },
+  { name: "Goals", labelKey: "nav.goals", path: "/goals" },
 ];
 
 function getInitials(name, email) {
@@ -36,7 +41,8 @@ function AppShell({
 }) {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { lifestyleConfig, curatedProfile } = useFinance();
+  const { lifestyleMode, lifestyleConfig, curatedProfile } = useFinance();
+  const { t } = useLanguage();
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -61,6 +67,15 @@ function AppShell({
   }, [accountMenuOpen]);
 
   const initials = getInitials(user?.name, user?.email);
+  const accountDisplayName = user?.name || t("nav.account");
+  const workspaceLabel = curatedProfile?.lifestyleMode
+    ? translatePersonaField(
+        curatedProfile.lifestyleMode,
+        "name",
+        t,
+        curatedProfile.archetypeName
+      )
+    : translateLifestyleField(lifestyleMode, "label", t, lifestyleConfig.label);
 
   const handleSignOut = () => {
     setAccountMenuOpen(false);
@@ -79,12 +94,12 @@ function AppShell({
             onClick={() => navigate("/")}
           >
             <span className="bento-brand-word">
-              LifeLedger
+              {t("app.name")}
               <span className="bento-brand-underline" aria-hidden="true" />
             </span>
           </button>
 
-          <nav className="bento-pill-nav" aria-label="Main navigation">
+          <nav className="bento-pill-nav" aria-label={t("a11y.mainNavigation")}>
             {NAV_ITEMS.map((item) => {
               const isActive = item.name === activePage;
               return (
@@ -95,7 +110,7 @@ function AppShell({
                   onClick={() => navigate(item.path)}
                   aria-current={isActive ? "page" : undefined}
                 >
-                  {item.label}
+                  {t(item.labelKey)}
                 </button>
               );
             })}
@@ -106,10 +121,10 @@ function AppShell({
               type="button"
               className="bento-quick-add-btn"
               onClick={() => setQuickAddOpen(true)}
-              title="Quick add a transaction"
+              title={t("a11y.quickAddTooltip")}
             >
               <Plus size={15} aria-hidden="true" />
-              <span>Add</span>
+              <span>{t("nav.quickAdd")}</span>
             </button>
 
             <NotificationBell buttonClassName="bento-circle-btn" />
@@ -119,8 +134,8 @@ function AppShell({
                 type="button"
                 className={`bento-avatar-circle ${accountMenuOpen || activePage === "Settings" ? "is-active" : ""}`}
                 onClick={() => setAccountMenuOpen((prev) => !prev)}
-                title={`${user?.name || "Account"} menu`}
-                aria-label="Account menu"
+                title={t("a11y.accountMenuTooltip", { name: accountDisplayName })}
+                aria-label={t("a11y.accountMenu")}
                 aria-expanded={accountMenuOpen}
                 aria-haspopup="menu"
               >
@@ -130,7 +145,7 @@ function AppShell({
               {accountMenuOpen && (
                 <div className="bento-account-menu" role="menu">
                   <div className="bento-account-menu-head">
-                    <strong>{user?.name || "Account"}</strong>
+                    <strong>{accountDisplayName}</strong>
                     <span>{user?.email || ""}</span>
                   </div>
 
@@ -143,7 +158,7 @@ function AppShell({
                       navigate("/settings");
                     }}
                   >
-                    <Settings size={15} /> Settings
+                    <Settings size={15} aria-hidden="true" /> {t("nav.settings")}
                   </button>
 
                   <button
@@ -155,8 +170,10 @@ function AppShell({
                       navigate("/onboarding");
                     }}
                   >
-                    <Sparkles size={15} />{" "}
-                    {curatedProfile ? "Retake DNA quiz" : "Personalize workspace"}
+                    <Sparkles size={15} aria-hidden="true" />{" "}
+                    {curatedProfile
+                      ? t("nav.retakeDnaQuiz")
+                      : t("nav.personalizeWorkspace")}
                   </button>
 
                   <button
@@ -168,7 +185,7 @@ function AppShell({
                       navigate("/welcome");
                     }}
                   >
-                    <Box size={15} /> Opening showcase
+                    <Box size={15} aria-hidden="true" /> {t("nav.openingShowcase")}
                   </button>
 
                   <div className="bento-account-menu-divider" />
@@ -179,7 +196,7 @@ function AppShell({
                     className="bento-account-menu-item danger"
                     onClick={handleSignOut}
                   >
-                    <LogOut size={15} /> Sign out
+                    <LogOut size={15} aria-hidden="true" /> {t("nav.signOut")}
                   </button>
                 </div>
               )}
@@ -193,7 +210,7 @@ function AppShell({
             <div className="bento-page-header">
               <div>
                 <span className="bento-page-kicker">
-                  {curatedProfile?.archetypeName || lifestyleConfig.label} workspace
+                  {t("nav.workspaceSuffix", { name: workspaceLabel })}
                 </span>
                 <h1>{title}</h1>
                 {subtitle && <p className="bento-page-subtitle">{subtitle}</p>}

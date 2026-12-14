@@ -18,11 +18,16 @@ import {
 } from "lucide-react";
 
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
 import {
   formatMonthLabel,
   getBudgetSpentForCurrentMonth,
   getCombinedBudgetSummary,
 } from "../utils/budgetCategories";
+import {
+  translateCategory,
+  translateLifestyleField,
+} from "../utils/localeFormat";
 import AppShell from "../components/AppShell";
 import ConfirmModal from "../components/ConfirmModal";
 
@@ -80,8 +85,17 @@ function Budgets() {
     deleteBudget,
     formatCurrency,
     currency,
+    lifestyleMode,
     lifestyleConfig,
   } = useFinance();
+  const { t, locale } = useLanguage();
+
+  const localizedModeLabel = translateLifestyleField(
+    lifestyleMode,
+    "label",
+    t,
+    lifestyleConfig.label
+  );
 
   const [showModal, setShowModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -98,7 +112,7 @@ function Budgets() {
   const selectedMonthLabel = formatMonthLabel(
     selectedMonthDate.getFullYear(),
     selectedMonthDate.getMonth(),
-    currency
+    locale
   );
   const isCurrentMonth = monthOffset === 0;
 
@@ -230,19 +244,23 @@ function Budgets() {
   return (
     <AppShell
       activePage="Budgets"
-      eyebrow={`${lifestyleConfig.label.toUpperCase()} SPENDING LIMITS`}
-      title="Budget Control"
-      subtitle="Monitor every spending bucket against its monthly limit."
+      eyebrow={t("budgets.spendingLimitsEyebrow", { mode: localizedModeLabel })}
+      title={t("budgets.controlTitle")}
+      subtitle={t("budgets.controlSubtitle")}
       pageClassName="tek-transactions tek-budgets"
       headerAction={
         <div className="bento-tool-row">
-          <div className="ll-month-switcher" role="group" aria-label="Select budget month">
+          <div
+            className="ll-month-switcher"
+            role="group"
+            aria-label={t("budgets.selectMonthAria")}
+          >
             <button
               type="button"
               className="ll-month-nav-btn"
               onClick={() => setMonthOffset((m) => m - 1)}
-              aria-label="Previous month"
-              title="Previous month"
+              aria-label={t("dashboard.previousMonth")}
+              title={t("dashboard.previousMonth")}
             >
               <ChevronLeft size={14} />
             </button>
@@ -252,8 +270,8 @@ function Budgets() {
               className="ll-month-nav-btn"
               onClick={() => setMonthOffset((m) => Math.min(0, m + 1))}
               disabled={isCurrentMonth}
-              aria-label="Next month"
-              title="Next month"
+              aria-label={t("dashboard.nextMonth")}
+              title={t("dashboard.nextMonth")}
             >
               <ChevronRight size={14} />
             </button>
@@ -264,7 +282,7 @@ function Budgets() {
             type="button"
             onClick={() => setShowModal(true)}
           >
-            <Plus size={17} /> Add Budget
+            <Plus size={17} /> {t("budgets.addBudget")}
           </button>
         </div>
       }
@@ -274,13 +292,13 @@ function Budgets() {
           <div className="tek-budget-overview-top">
             <div>
               <span className="tek-budget-label">
-                TOTAL MONTHLY BUDGET · {selectedMonthLabel.toUpperCase()}
+                {t("budgets.totalMonthlyBudgetFor", {
+                  month: selectedMonthLabel,
+                })}
               </span>
               <h2 className="ll-tabular">{formatCurrency(totalBudget)}</h2>
               {hasBothTypes && (
-                <p className="ll-budget-note">
-                  Using your Overall cap so category limits aren&apos;t double-counted.
-                </p>
+                <p className="ll-budget-note">{t("budgets.overallDedupeNote")}</p>
               )}
             </div>
             <div className="tek-budget-overview-icon">
@@ -297,29 +315,40 @@ function Budgets() {
 
           <div className="tek-budget-overview-bottom">
             <span className="ll-tabular">
-              {usage.toFixed(1)}% UTILIZED · {budgetData.length} ACTIVE
+              {t("budgets.utilizedActive", {
+                percent: usage.toFixed(1),
+                count: budgetData.length,
+              })}
             </span>
             <span className="ll-tabular">
               {overBudget + warningBudgets > 0
-                ? `${overBudget + warningBudgets} NEEDING ATTENTION`
-                : `${formatCurrency(remaining)} AVAILABLE`}
+                ? t("budgets.needingAttention", {
+                    count: overBudget + warningBudgets,
+                  })
+                : t("budgets.availableAmount", {
+                    amount: formatCurrency(remaining),
+                  })}
             </span>
           </div>
         </div>
 
         <div className="tek-budget-overview-side">
           <div className="tek-budget-mini-stat">
-            <span>{isCurrentMonth ? "SPENT THIS MONTH" : `SPENT IN ${selectedMonthLabel.toUpperCase()}`}</span>
+            <span>
+              {isCurrentMonth
+                ? t("budgets.spentThisMonth")
+                : t("budgets.spentInMonth", { month: selectedMonthLabel })}
+            </span>
             <strong className="ll-tabular">{formatCurrency(totalSpent)}</strong>
             <small>
-              <ArrowUpRight size={13} /> UNIQUE EXPENSES
+              <ArrowUpRight size={13} /> {t("budgets.uniqueExpenses")}
             </small>
           </div>
           <div className="tek-budget-mini-stat">
-            <span>REMAINING ROOM</span>
+            <span>{t("budgets.remainingRoom")}</span>
             <strong className="ll-tabular">{formatCurrency(remaining)}</strong>
             <small>
-              <ArrowDownRight size={13} /> AVAILABLE BALANCE
+              <ArrowDownRight size={13} /> {t("budgets.availableBalance")}
             </small>
           </div>
         </div>
@@ -328,9 +357,11 @@ function Budgets() {
       <section className="tek-panel tek-budget-panel">
         <div className="tek-section-heading">
           <div>
-            <span className="tek-section-eyebrow">CATEGORY LIMITS</span>
-            <h2>Active Budgets</h2>
-            <p>Monitor every category against its assigned spending cap.</p>
+            <span className="tek-section-eyebrow">
+              {t("budgets.categoryLimitsEyebrow")}
+            </span>
+            <h2>{t("budgets.activeBudgets")}</h2>
+            <p>{t("budgets.activeBudgetsSubtitle")}</p>
           </div>
         </div>
 
@@ -349,6 +380,7 @@ function Budgets() {
               budgetIcons[categoryKey] || budgetIcons[nameKey] || Wallet;
             const color =
               budgetColors[categoryKey] || budgetColors[nameKey] || "cyan";
+            const budgetDisplayName = budget.name || t("budgets.unnamedBudget");
 
             return (
               <article className="tek-budget-card" key={budget.id}>
@@ -364,17 +396,21 @@ function Budgets() {
                       }`}
                     >
                       {isOver
-                        ? "OVER LIMIT"
+                        ? t("budgets.overLimitTag")
                         : isWarning
-                          ? "NEAR LIMIT"
-                          : "ON TRACK"}
+                          ? t("budgets.nearLimitTag")
+                          : t("budgets.onTrackTag")}
                     </span>
 
                     <button
                       type="button"
                       onClick={() => handleOpenEdit(budget)}
-                      title={`Edit ${budget.name} budget`}
-                      aria-label={`Edit ${budget.name} budget`}
+                      title={t("budgets.editBudgetAria", {
+                        name: budgetDisplayName,
+                      })}
+                      aria-label={t("budgets.editBudgetAria", {
+                        name: budgetDisplayName,
+                      })}
                       className="tek-edit-button"
                     >
                       <Pencil size={15} />
@@ -383,8 +419,12 @@ function Budgets() {
                     <button
                       type="button"
                       onClick={() => setPendingDelete(budget)}
-                      title={`Delete ${budget.name} budget`}
-                      aria-label={`Delete ${budget.name} budget`}
+                      title={t("budgets.deleteBudgetAria", {
+                        name: budgetDisplayName,
+                      })}
+                      aria-label={t("budgets.deleteBudgetAria", {
+                        name: budgetDisplayName,
+                      })}
                       className="tek-delete-button"
                     >
                       <Trash2 size={15} />
@@ -394,8 +434,8 @@ function Budgets() {
 
                 <div className="tek-budget-card-title">
                   <div>
-                    <h3>{budget.name || "Unnamed Budget"}</h3>
-                    <span>{budget.category}</span>
+                    <h3>{budgetDisplayName}</h3>
+                    <span>{translateCategory(budget.category, t)}</span>
                   </div>
                 </div>
 
@@ -404,7 +444,9 @@ function Budgets() {
                     {formatCurrency(budget.spent)}
                   </strong>
                   <span className="ll-tabular">
-                    of {formatCurrency(budget.limit)}
+                    {t("budgets.ofAmount", {
+                      amount: formatCurrency(budget.limit),
+                    })}
                   </span>
                 </div>
 
@@ -421,12 +463,16 @@ function Budgets() {
 
                 <div className="tek-budget-card-footer">
                   <span className="ll-tabular">
-                    {percentage.toFixed(0)}% USED
+                    {t("budgets.percentUsed", { percent: percentage.toFixed(0) })}
                   </span>
                   <span className="ll-tabular">
                     {isOver
-                      ? `${formatCurrency(budget.spent - budget.limit)} OVER`
-                      : `${formatCurrency(budget.limit - budget.spent)} LEFT`}
+                      ? t("budgets.amountOver", {
+                          amount: formatCurrency(budget.spent - budget.limit),
+                        })
+                      : t("budgets.amountLeft", {
+                          amount: formatCurrency(budget.limit - budget.spent),
+                        })}
                   </span>
                 </div>
               </article>
@@ -437,10 +483,11 @@ function Budgets() {
         {budgetData.length === 0 && (
           <div className="tek-budget-empty">
             <Wallet size={34} />
-            <h3>No budgets configured</h3>
+            <h3>{t("budgets.emptyConfiguredTitle")}</h3>
             <p>
-              Create your first {lifestyleConfig.label.toLowerCase()} budget to
-              start tracking limits.
+              {t("budgets.emptyConfiguredSubtitle", {
+                mode: localizedModeLabel,
+              })}
             </p>
           </div>
         )}
@@ -455,14 +502,16 @@ function Budgets() {
           <div className="tek-modal" onClick={(e) => e.stopPropagation()}>
             <div className="tek-modal-heading">
               <div>
-                <span className="tek-section-eyebrow">NEW LIMIT</span>
-                <h2>Create budget</h2>
+                <span className="tek-section-eyebrow">
+                  {t("budgets.newLimitEyebrow")}
+                </span>
+                <h2>{t("budgets.createBudget")}</h2>
               </div>
               <button
                 type="button"
                 className="tek-modal-close"
                 onClick={() => !submitting && setShowModal(false)}
-                aria-label="Close"
+                aria-label={t("a11y.close")}
                 disabled={submitting}
               >
                 <X size={20} />
@@ -470,10 +519,10 @@ function Budgets() {
             </div>
 
             <form onSubmit={handleAddBudget}>
-              <label>Budget name</label>
+              <label>{t("budgets.budgetName")}</label>
               <input
                 type="text"
-                placeholder="e.g. Monthly Groceries or Villa Budget"
+                placeholder={t("budgets.namePlaceholderFull")}
                 value={newBudget.name}
                 onChange={(e) =>
                   setNewBudget({ ...newBudget, name: e.target.value })
@@ -481,7 +530,11 @@ function Budgets() {
                 disabled={submitting}
                 required
               />
-              <label>Track spending for ({lifestyleConfig.label})</label>
+              <label>
+                {t("budgets.trackSpendingForMode", {
+                  mode: localizedModeLabel,
+                })}
+              </label>
               <select
                 value={newBudget.category}
                 onChange={(e) =>
@@ -494,16 +547,22 @@ function Budgets() {
               >
                 {lifestyleConfig.budgetCategories.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat === "Overall" ? "All expenses (Overall)" : cat}
+                    {cat === "Overall"
+                      ? t("budgets.allExpensesOverall")
+                      : translateCategory(cat, t)}
                   </option>
                 ))}
               </select>
-              <label>Budget limit ({currency || "INR"})</label>
+              <label>
+                {t("budgets.limitWithCurrency", {
+                  currency: currency || "INR",
+                })}
+              </label>
               <input
                 type="number"
                 min="0.01"
                 step="any"
-                placeholder="Enter budget amount"
+                placeholder={t("budgets.enterBudgetAmount")}
                 value={newBudget.limit}
                 onChange={(e) =>
                   setNewBudget({ ...newBudget, limit: e.target.value })
@@ -517,7 +576,8 @@ function Budgets() {
                 type="submit"
                 disabled={submitting}
               >
-                <Plus size={17} /> {submitting ? "Creating..." : "Create Budget"}
+                <Plus size={17} />{" "}
+                {submitting ? t("budgets.creating") : t("budgets.createBudget")}
               </button>
             </form>
           </div>
@@ -533,15 +593,17 @@ function Budgets() {
           <div className="tek-modal" onClick={(e) => e.stopPropagation()}>
             <div className="tek-modal-heading">
               <div>
-                <span className="tek-section-eyebrow">EDIT LIMIT</span>
-                <h2>Edit budget</h2>
+                <span className="tek-section-eyebrow">
+                  {t("budgets.editLimitEyebrow")}
+                </span>
+                <h2>{t("budgets.editBudget")}</h2>
               </div>
 
               <button
                 type="button"
                 className="tek-modal-close"
                 onClick={() => !submitting && setShowEditModal(false)}
-                aria-label="Close"
+                aria-label={t("a11y.close")}
                 disabled={submitting}
               >
                 <X size={20} />
@@ -549,7 +611,7 @@ function Budgets() {
             </div>
 
             <form onSubmit={handleUpdateBudget}>
-              <label>Budget name</label>
+              <label>{t("budgets.budgetName")}</label>
               <input
                 type="text"
                 value={editName}
@@ -557,7 +619,7 @@ function Budgets() {
                 disabled={submitting}
                 required
               />
-              <label>Track spending for</label>
+              <label>{t("budgets.trackSpendingFor")}</label>
               <select
                 value={editCategory}
                 onChange={(e) => setEditCategory(e.target.value)}
@@ -565,16 +627,22 @@ function Budgets() {
               >
                 {budgetCategoryOptions.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat === "Overall" ? "All expenses (Overall)" : cat}
+                    {cat === "Overall"
+                      ? t("budgets.allExpensesOverall")
+                      : translateCategory(cat, t)}
                   </option>
                 ))}
               </select>
-              <label>New budget limit ({currency || "INR"})</label>
+              <label>
+                {t("budgets.newLimitWithCurrency", {
+                  currency: currency || "INR",
+                })}
+              </label>
               <input
                 type="number"
                 min="0.01"
                 step="any"
-                placeholder="Enter new budget limit"
+                placeholder={t("budgets.enterNewBudgetLimit")}
                 value={editLimit}
                 onChange={(e) => setEditLimit(e.target.value)}
                 disabled={submitting}
@@ -586,7 +654,8 @@ function Budgets() {
                 type="submit"
                 disabled={submitting}
               >
-                <Pencil size={17} /> {submitting ? "Saving..." : "Save Changes"}
+                <Pencil size={17} />{" "}
+                {submitting ? t("common.saving") : t("transactions.saveChanges")}
               </button>
             </form>
           </div>
@@ -595,9 +664,11 @@ function Budgets() {
 
       <ConfirmModal
         open={Boolean(pendingDelete)}
-        title="Delete Budget"
-        message={`Delete the "${pendingDelete?.name || "selected"}" budget? Your transactions will remain intact.`}
-        confirmLabel="Delete Budget"
+        title={t("budgets.confirmDeleteTitle")}
+        message={t("budgets.confirmDeleteMessage", {
+          name: pendingDelete?.name || t("budgets.selectedFallback"),
+        })}
+        confirmLabel={t("budgets.deleteBudget")}
         danger
         loading={deleting}
         onConfirm={handleConfirmDelete}

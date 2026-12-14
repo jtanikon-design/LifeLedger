@@ -217,6 +217,137 @@ function formatIsoOffset(monthsAgo, dayOfMonth) {
   ).padStart(2, "0")}`;
 }
 
+function supportsMongoTransactions() {
+  const topologyType = User.db?.client?.topology?.description?.type;
+  return (
+    topologyType === "ReplicaSetWithPrimary" ||
+    topologyType === "Sharded" ||
+    topologyType === "LoadBalanced"
+  );
+}
+
+function isUnsupportedTransactionError(error) {
+  const msg = String(error?.message || "") + " " + String(error?.cause?.message || "");
+  return (
+    error?.code === 20 ||
+    /replica set|transaction numbers|retryable writes/i.test(msg)
+  );
+}
+
+async function seedDemoWorkspace(uid, requestedMode, opts = {}) {
+  await SplitGroup.deleteMany({ user_id: uid }, opts);
+  await GroupMember.deleteMany({ user_id: uid }, opts);
+  await GroupExpense.deleteMany({ user_id: uid }, opts);
+  await Transaction.deleteMany({ user_id: uid }, opts);
+  await Budget.deleteMany({ user_id: uid }, opts);
+  await Goal.deleteMany({ user_id: uid }, opts);
+  await FinancialHealthHistory.deleteMany({ user_id: uid }, opts);
+
+  const defaultGroup = await SplitGroup.create([{ user_id: uid, name: "General" }], opts);
+  const groupId = defaultGroup[0]._id;
+
+  const { classifyUserProfile } = require("../ml/personaModel");
+  const demoCurated = classifyUserProfile(
+    {
+      incomeSource: "salary",
+      moneyCircle: "solo",
+      primaryGoal: "build_wealth",
+      splitFrequency: "sometimes",
+      guardrailStyle: "category_caps",
+    },
+    { txCount: 55, avgExpense: 220, splitExpenseCount: 4 }
+  );
+
+  await Preferences.findOneAndUpdate(
+    { user_id: uid },
+    {
+      currency: "USD",
+      theme: "dark",
+      lifestyle_mode: requestedMode,
+      notifications: true,
+      budget_alerts: true,
+      goal_alerts: true,
+      weekly_report: false,
+      curated_profile: demoCurated,
+      survey_completed: true,
+    },
+    { upsert: true, new: true, ...opts }
+  );
+
+  const txDocs = [];
+  for (let m = 5; m >= 0; m--) {
+    const salaryJitter = m % 2 === 0 ? 150 : 0;
+    txDocs.push(
+      { title: "Tech Corp Salary", amount: 5400 + salaryJitter, type: "income", category: "Salary", date: formatIsoOffset(m, 1), user_id: uid },
+      { title: "City Loft Rent", amount: 1650, type: "expense", category: "Bills & Utilities", date: formatIsoOffset(m, 2), user_id: uid },
+      { title: "Whole Foods Market", amount: 310 + m * 14, type: "expense", category: "Food & Dining", date: formatIsoOffset(m, 5), user_id: uid },
+      { title: "Metro Transit & Rides", amount: 118 + (m % 3) * 18, type: "expense", category: "Transport", date: formatIsoOffset(m, 8), user_id: uid },
+      { title: "Cloud & Fiber Internet", amount: m >= 3 ? 84 : 96, type: "expense", category: "Bills & Utilities", date: formatIsoOffset(m, 10), user_id: uid },
+      { title: "Artisan Coffee & Bistro", amount: 86 + (m % 2) * 24, type: "expense", category: "Food & Dining", date: formatIsoOffset(m, 14), user_id: uid },
+      { title: "Uniqlo & Tech Accessories", amount: 195 + (5 - m) * 20, type: "expense", category: "Shopping", date: formatIsoOffset(m, 18), user_id: uid },
+      { title: "Concert & Streaming Pass", amount: m >= 2 ? 95 : 114, type: "expense", category: "Entertainment", date: formatIsoOffset(m, 21), user_id: uid },
+      { title: "Fitness Studio Membership", amount: 68, type: "expense", category: "Health", date: formatIsoOffset(m, 24), user_id: uid }
+    );
+    if (m % 2 === 0) {
+      txDocs.push({ title: "Freelance UI Audit", amount: 820, type: "income", category: "Freelance", date: formatIsoOffset(m, 12), user_id: uid });
+    }
+  }
+
+  const today = new Date();
+  const recentOffset = (daysAgo) => {
+    const d = new Date(today);
+    d.setDate(today.getDate() - daysAgo);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+      d.getDate()
+    ).padStart(2, "0")}`;
+  };
+
+  txDocs.push(
+    { title: "Dividend Payout", amount: 340, type: "income", category: "Investments", date: recentOffset(0), user_id: uid },
+    { title: "Blue Bottle Coffee", amount: 18.5, type: "expense", category: "Food & Dining", date: recentOffset(0), user_id: uid },
+    { title: "Trader Joe's Groceries", amount: 142.4, type: "expense", category: "Food & Dining", date: recentOffset(1), user_id: uid },
+    { title: "Uber Airport Express", amount: 54.0, type: "expense", category: "Transport", date: recentOffset(2), user_id: uid },
+    { title: "Design SaaS Subscription", amount: 39.0, type: "expense", category: "Bills & Utilities", date: recentOffset(3), user_id: uid }
+  );
+
+  await Transaction.insertMany(txDocs, opts);
+
+  await Budget.insertMany([
+    { name: "Food & Dining", category: "Food & Dining", limit_amount: 650, spent: 0, user_id: uid },
+    { name: "Bills & Housing", category: "Bills & Utilities", limit_amount: 1900, spent: 0, user_id: uid },
+    { name: "Shopping & Gear", category: "Shopping", limit_amount: 400, spent: 0, user_id: uid },
+    { name: "Transport & Rides", category: "Transport", limit_amount: 250, spent: 0, user_id: uid },
+    { name: "Entertainment", category: "Entertainment", limit_amount: 220, spent: 0, user_id: uid },
+  ], opts);
+
+  await Goal.insertMany([
+    { name: "Emergency Reserve", target: 15000, saved: 11400, deadline: "2027-06-01", color: "#10d990", category: "Emergency", user_id: uid },
+    { name: "Japan Autumn Trip", target: 4500, saved: 3150, deadline: "2027-10-15", color: "#ff5226", category: "Travel", user_id: uid },
+    { name: "Mac Studio Upgrade", target: 2800, saved: 1960, deadline: "2027-03-01", color: "#9b6dff", category: "Equipment", user_id: uid },
+    { name: "Index Fund Milestone", target: 25000, saved: 16250, deadline: "2028-01-01", color: "#facc15", category: "Investment", user_id: uid },
+  ], opts);
+
+  const mAlex = await GroupMember.create([{ user_id: uid, group_id: groupId, name: "Alex (You)", avatar_color: "#ff5226" }], opts);
+  const mPriya = await GroupMember.create([{ user_id: uid, group_id: groupId, name: "Priya", avatar_color: "#10d990" }], opts);
+  const mMaya = await GroupMember.create([{ user_id: uid, group_id: groupId, name: "Maya", avatar_color: "#9b6dff" }], opts);
+  const mJordan = await GroupMember.create([{ user_id: uid, group_id: groupId, name: "Jordan", avatar_color: "#facc15" }], opts);
+
+  const alexId = mAlex[0]._id;
+  const priyaId = mPriya[0]._id;
+  const mayaId = mMaya[0]._id;
+  const jordanId = mJordan[0]._id;
+
+  const allFour = [alexId.toString(), priyaId.toString(), mayaId.toString(), jordanId.toString()];
+  const threeFriends = [alexId.toString(), priyaId.toString(), mayaId.toString()];
+
+  await GroupExpense.insertMany([
+    { user_id: uid, group_id: groupId, title: "Boutique Villa Stay (2 Nights)", amount: 880, paid_by_member_id: alexId, split_member_ids: allFour, category: "Stay", date: recentOffset(3) },
+    { user_id: uid, group_id: groupId, title: "Rooftop Celebration Dinner", amount: 312, paid_by_member_id: priyaId, split_member_ids: allFour, category: "Dining", date: recentOffset(2) },
+    { user_id: uid, group_id: groupId, title: "Private Airport Sprinter Van", amount: 180, paid_by_member_id: mayaId, split_member_ids: threeFriends, category: "Transport", date: recentOffset(1) },
+    { user_id: uid, group_id: groupId, title: "Brunch & Champagne Toast", amount: 148, paid_by_member_id: alexId, split_member_ids: allFour, category: "Dining", date: recentOffset(0) },
+  ], opts);
+}
+
 router.post("/demo", async (req, res) => {
   let session = null;
   try {
@@ -241,130 +372,36 @@ router.post("/demo", async (req, res) => {
 
     const uid = demoUser._id;
 
-    try {
-      session = await User.startSession();
-      session.startTransaction();
-    } catch {
-      session = null;
-    }
-
-    const opts = session ? { session } : {};
-
-    await SplitGroup.deleteMany({ user_id: uid }, opts);
-    await GroupMember.deleteMany({ user_id: uid }, opts);
-    await GroupExpense.deleteMany({ user_id: uid }, opts);
-    await Transaction.deleteMany({ user_id: uid }, opts);
-    await Budget.deleteMany({ user_id: uid }, opts);
-    await Goal.deleteMany({ user_id: uid }, opts);
-    await FinancialHealthHistory.deleteMany({ user_id: uid }, opts);
-
-    const defaultGroup = await SplitGroup.create([{ user_id: uid, name: "General" }], opts);
-    const groupId = defaultGroup[0]._id;
-
-    const { classifyUserProfile } = require("../ml/personaModel");
-    const demoCurated = classifyUserProfile(
-      {
-        incomeSource: "salary",
-        moneyCircle: "solo",
-        primaryGoal: "build_wealth",
-        splitFrequency: "sometimes",
-        guardrailStyle: "category_caps",
-      },
-      { txCount: 55, avgExpense: 220, splitExpenseCount: 4 }
-    );
-
-    await Preferences.findOneAndUpdate(
-      { user_id: uid },
-      {
-        currency: "USD",
-        theme: "dark",
-        lifestyle_mode: requestedMode,
-        notifications: true,
-        budget_alerts: true,
-        goal_alerts: true,
-        weekly_report: false,
-        curated_profile: demoCurated,
-        survey_completed: true,
-      },
-      { upsert: true, new: true, ...opts }
-    );
-
-    const txDocs = [];
-    for (let m = 5; m >= 0; m--) {
-      const salaryJitter = m % 2 === 0 ? 150 : 0;
-      txDocs.push(
-        { title: "Tech Corp Salary", amount: 5400 + salaryJitter, type: "income", category: "Salary", date: formatIsoOffset(m, 1), user_id: uid },
-        { title: "City Loft Rent", amount: 1650, type: "expense", category: "Bills & Utilities", date: formatIsoOffset(m, 2), user_id: uid },
-        { title: "Whole Foods Market", amount: 310 + m * 14, type: "expense", category: "Food & Dining", date: formatIsoOffset(m, 5), user_id: uid },
-        { title: "Metro Transit & Rides", amount: 118 + (m % 3) * 18, type: "expense", category: "Transport", date: formatIsoOffset(m, 8), user_id: uid },
-        { title: "Cloud & Fiber Internet", amount: m >= 3 ? 84 : 96, type: "expense", category: "Bills & Utilities", date: formatIsoOffset(m, 10), user_id: uid },
-        { title: "Artisan Coffee & Bistro", amount: 86 + (m % 2) * 24, type: "expense", category: "Food & Dining", date: formatIsoOffset(m, 14), user_id: uid },
-        { title: "Uniqlo & Tech Accessories", amount: 195 + (5 - m) * 20, type: "expense", category: "Shopping", date: formatIsoOffset(m, 18), user_id: uid },
-        { title: "Concert & Streaming Pass", amount: m >= 2 ? 95 : 114, type: "expense", category: "Entertainment", date: formatIsoOffset(m, 21), user_id: uid },
-        { title: "Fitness Studio Membership", amount: 68, type: "expense", category: "Health", date: formatIsoOffset(m, 24), user_id: uid }
-      );
-      if (m % 2 === 0) {
-        txDocs.push({ title: "Freelance UI Audit", amount: 820, type: "income", category: "Freelance", date: formatIsoOffset(m, 12), user_id: uid });
+    if (supportsMongoTransactions()) {
+      try {
+        session = await User.startSession();
+        session.startTransaction();
+        await seedDemoWorkspace(uid, requestedMode, { session });
+        await session.commitTransaction();
+        await session.endSession();
+        session = null;
+      } catch (txError) {
+        if (session) {
+          try {
+            await session.abortTransaction();
+          } catch {
+            // ignore abort error
+          }
+          try {
+            await session.endSession();
+          } catch {
+            // ignore endSession error
+          }
+          session = null;
+        }
+        if (isUnsupportedTransactionError(txError)) {
+          await seedDemoWorkspace(uid, requestedMode, {});
+        } else {
+          throw txError;
+        }
       }
-    }
-
-    const today = new Date();
-    const recentOffset = (daysAgo) => {
-      const d = new Date(today);
-      d.setDate(today.getDate() - daysAgo);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-        d.getDate()
-      ).padStart(2, "0")}`;
-    };
-
-    txDocs.push(
-      { title: "Dividend Payout", amount: 340, type: "income", category: "Investments", date: recentOffset(0), user_id: uid },
-      { title: "Blue Bottle Coffee", amount: 18.5, type: "expense", category: "Food & Dining", date: recentOffset(0), user_id: uid },
-      { title: "Trader Joe's Groceries", amount: 142.4, type: "expense", category: "Food & Dining", date: recentOffset(1), user_id: uid },
-      { title: "Uber Airport Express", amount: 54.0, type: "expense", category: "Transport", date: recentOffset(2), user_id: uid },
-      { title: "Design SaaS Subscription", amount: 39.0, type: "expense", category: "Bills & Utilities", date: recentOffset(3), user_id: uid }
-    );
-
-    await Transaction.insertMany(txDocs, opts);
-
-    await Budget.insertMany([
-      { name: "Food & Dining", category: "Food & Dining", limit_amount: 650, spent: 0, user_id: uid },
-      { name: "Bills & Housing", category: "Bills & Utilities", limit_amount: 1900, spent: 0, user_id: uid },
-      { name: "Shopping & Gear", category: "Shopping", limit_amount: 400, spent: 0, user_id: uid },
-      { name: "Transport & Rides", category: "Transport", limit_amount: 250, spent: 0, user_id: uid },
-      { name: "Entertainment", category: "Entertainment", limit_amount: 220, spent: 0, user_id: uid },
-    ], opts);
-
-    await Goal.insertMany([
-      { name: "Emergency Reserve", target: 15000, saved: 11400, deadline: "2027-06-01", color: "#10d990", category: "Emergency", user_id: uid },
-      { name: "Japan Autumn Trip", target: 4500, saved: 3150, deadline: "2027-10-15", color: "#ff5226", category: "Travel", user_id: uid },
-      { name: "Mac Studio Upgrade", target: 2800, saved: 1960, deadline: "2027-03-01", color: "#9b6dff", category: "Equipment", user_id: uid },
-      { name: "Index Fund Milestone", target: 25000, saved: 16250, deadline: "2028-01-01", color: "#facc15", category: "Investment", user_id: uid },
-    ], opts);
-
-    const mAlex = await GroupMember.create([{ user_id: uid, group_id: groupId, name: "Alex (You)", avatar_color: "#ff5226" }], opts);
-    const mPriya = await GroupMember.create([{ user_id: uid, group_id: groupId, name: "Priya", avatar_color: "#10d990" }], opts);
-    const mMaya = await GroupMember.create([{ user_id: uid, group_id: groupId, name: "Maya", avatar_color: "#9b6dff" }], opts);
-    const mJordan = await GroupMember.create([{ user_id: uid, group_id: groupId, name: "Jordan", avatar_color: "#facc15" }], opts);
-
-    const alexId = mAlex[0]._id;
-    const priyaId = mPriya[0]._id;
-    const mayaId = mMaya[0]._id;
-    const jordanId = mJordan[0]._id;
-
-    const allFour = [alexId.toString(), priyaId.toString(), mayaId.toString(), jordanId.toString()];
-    const threeFriends = [alexId.toString(), priyaId.toString(), mayaId.toString()];
-
-    await GroupExpense.insertMany([
-      { user_id: uid, group_id: groupId, title: "Boutique Villa Stay (2 Nights)", amount: 880, paid_by_member_id: alexId, split_member_ids: allFour, category: "Stay", date: recentOffset(3) },
-      { user_id: uid, group_id: groupId, title: "Rooftop Celebration Dinner", amount: 312, paid_by_member_id: priyaId, split_member_ids: allFour, category: "Dining", date: recentOffset(2) },
-      { user_id: uid, group_id: groupId, title: "Private Airport Sprinter Van", amount: 180, paid_by_member_id: mayaId, split_member_ids: threeFriends, category: "Transport", date: recentOffset(1) },
-      { user_id: uid, group_id: groupId, title: "Brunch & Champagne Toast", amount: 148, paid_by_member_id: alexId, split_member_ids: allFour, category: "Dining", date: recentOffset(0) },
-    ], opts);
-
-    if (session) {
-      await session.commitTransaction();
-      session.endSession();
+    } else {
+      await seedDemoWorkspace(uid, requestedMode, {});
     }
 
     const userObj = {
@@ -385,7 +422,7 @@ router.post("/demo", async (req, res) => {
     if (session) {
       try {
         await session.abortTransaction();
-        session.endSession();
+        await session.endSession();
       } catch {
         // ignore abort error if session ended
       }

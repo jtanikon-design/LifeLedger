@@ -13,12 +13,14 @@ import {
 
 import API from "../services/api";
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
+import { translatePersonaName } from "../utils/localeFormat";
 
-const STARTER_PROMPTS = [
-  "Where am I losing money right now?",
-  "Audit my recurring subscriptions",
-  "Which budgets are at risk this month?",
-  "How can I reach my top goal faster?",
+const STARTER_PROMPT_KEYS = [
+  "coach.starters.losingMoney",
+  "coach.starters.auditSubscriptions",
+  "coach.starters.riskyBudgets",
+  "coach.starters.reachGoalFaster",
 ];
 
 function renderInlineBold(text) {
@@ -88,6 +90,7 @@ function StructuredCoachMessage({
   onFollowUpClick,
   isLatest,
   disabled,
+  recommendedStepsLabel,
 }) {
   return (
     <div className="bento-chat-structured">
@@ -119,7 +122,7 @@ function StructuredCoachMessage({
 
       {structured.actionSteps?.length > 0 && (
         <div className="bento-chat-actions-box">
-          <span className="bento-chat-actions-label">Recommended next steps</span>
+          <span className="bento-chat-actions-label">{recommendedStepsLabel}</span>
           <ul>
             {structured.actionSteps.map((step, idx) => (
               <li key={idx}>
@@ -164,6 +167,7 @@ function FinanceCoachDrawer() {
   const location = useLocation();
   const navigate = useNavigate();
   const { curatedProfile } = useFinance();
+  const { t, language } = useLanguage();
 
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -173,7 +177,8 @@ function FinanceCoachDrawer() {
     {
       id: "welcome",
       role: "model",
-      text: "Hi! I'm your **LifeLedger Financial Coach**. Tap a question below or ask me anything—I'll diagnose your exact spending leaks, risky budgets, and subscriptions.",
+      systemKey: "coach.welcomeMessage",
+      text: "",
       structured: null,
     },
   ]);
@@ -218,6 +223,7 @@ function FinanceCoachDrawer() {
       const res = await API.post("/coach/chat", {
         message: clean,
         history: historyPayload,
+        language,
       });
 
       if (res.data?.success && (res.data.structured || res.data.reply)) {
@@ -232,13 +238,10 @@ function FinanceCoachDrawer() {
           },
         ]);
       } else {
-        setError(res.data?.message || "Could not get a response from Financial Coach.");
+        setError(res.data?.message || t("coach.errorResponse"));
       }
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          "Unable to reach Financial Coach right now. Please try again."
-      );
+      setError(err.response?.data?.message || t("coach.errorUnavailable"));
     } finally {
       setSending(false);
     }
@@ -255,7 +258,8 @@ function FinanceCoachDrawer() {
       {
         id: "welcome",
         role: "model",
-        text: "Chat cleared. Ask me where your money is going, which subscriptions hiked prices, or how to hit your goals faster.",
+        systemKey: "coach.clearedMessage",
+        text: "",
         structured: null,
       },
     ]);
@@ -267,13 +271,20 @@ function FinanceCoachDrawer() {
   };
 
   const showInitialStarters = messages.length === 1 && !sending;
+  const localizedArchetype = curatedProfile?.archetypeName
+    ? translatePersonaName(
+        curatedProfile.archetypeId || curatedProfile.archetypeName,
+        t,
+        curatedProfile.archetypeName
+      )
+    : "";
 
   return (
     <div className="bento-chatbot-root">
       {open && (
         <aside
           className="bento-chat-drawer"
-          aria-label="LifeLedger Financial Coach"
+          aria-label={t("a11y.coachDrawerLabel")}
         >
           <div className="bento-chat-header">
             <div className="bento-chat-header-title">
@@ -281,11 +292,13 @@ function FinanceCoachDrawer() {
                 <Sparkles size={16} />
               </span>
               <div>
-                <strong>Financial Coach</strong>
+                <strong>{t("coach.shortTitle")}</strong>
                 <span>
-                  {curatedProfile?.archetypeName
-                    ? `${curatedProfile.archetypeName} diagnostics`
-                    : "Live ledger diagnostics"}
+                  {localizedArchetype
+                    ? t("coach.archetypeDiagnostics", {
+                        archetype: localizedArchetype,
+                      })
+                    : t("coach.liveDiagnostics")}
                 </span>
               </div>
             </div>
@@ -295,8 +308,8 @@ function FinanceCoachDrawer() {
                 type="button"
                 className="bento-chat-icon-btn"
                 onClick={handleReset}
-                title="Start fresh conversation"
-                aria-label="Reset chat"
+                title={t("a11y.resetChatTooltip")}
+                aria-label={t("a11y.resetChat")}
               >
                 <RotateCcw size={15} />
               </button>
@@ -304,8 +317,8 @@ function FinanceCoachDrawer() {
                 type="button"
                 className="bento-chat-icon-btn"
                 onClick={() => setOpen(false)}
-                title="Close Financial Coach"
-                aria-label="Close chat"
+                title={t("a11y.closeCoach")}
+                aria-label={t("a11y.closeCoach")}
               >
                 <X size={16} />
               </button>
@@ -315,6 +328,7 @@ function FinanceCoachDrawer() {
           <div className="bento-chat-messages" ref={scrollRef}>
             {messages.map((msg, idx) => {
               const isLatest = idx === messages.length - 1;
+              const resolvedText = msg.systemKey ? t(msg.systemKey) : msg.text;
               return (
                 <div
                   key={msg.id}
@@ -330,12 +344,13 @@ function FinanceCoachDrawer() {
                         onFollowUpClick={sendMessage}
                         isLatest={isLatest}
                         disabled={sending}
+                        recommendedStepsLabel={t("coach.recommendedNextSteps")}
                       />
                     ) : (
-                      <FormattedFallbackMessage text={msg.text} />
+                      <FormattedFallbackMessage text={resolvedText} />
                     )
                   ) : (
-                    <p>{msg.text}</p>
+                    <p>{resolvedText}</p>
                   )}
                 </div>
               );
@@ -359,23 +374,26 @@ function FinanceCoachDrawer() {
 
           {showInitialStarters && (
             <div className="bento-chat-starters">
-              {STARTER_PROMPTS.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className="bento-chat-starter-chip"
-                  onClick={() => sendMessage(prompt)}
-                >
-                  {prompt}
-                </button>
-              ))}
+              {STARTER_PROMPT_KEYS.map((promptKey) => {
+                const promptText = t(promptKey);
+                return (
+                  <button
+                    key={promptKey}
+                    type="button"
+                    className="bento-chat-starter-chip"
+                    onClick={() => sendMessage(promptText)}
+                  >
+                    {promptText}
+                  </button>
+                );
+              })}
             </div>
           )}
 
           <form className="bento-chat-input-bar" onSubmit={handleSubmit}>
             <input
               type="text"
-              placeholder="Ask where your money is going..."
+              placeholder={t("coach.placeholder")}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={sending}
@@ -385,7 +403,7 @@ function FinanceCoachDrawer() {
               type="submit"
               className="bento-chat-send-btn"
               disabled={sending || !input.trim()}
-              aria-label="Send message"
+              aria-label={t("a11y.sendMessage")}
             >
               <Send size={15} />
             </button>
@@ -397,14 +415,14 @@ function FinanceCoachDrawer() {
         type="button"
         className={`bento-chat-fab ${open ? "is-open" : ""}`}
         onClick={() => setOpen((prev) => !prev)}
-        aria-label={open ? "Close Financial Coach" : "Open Financial Coach"}
+        aria-label={open ? t("a11y.closeCoach") : t("a11y.openCoach")}
       >
         {open ? (
           <X size={20} />
         ) : (
           <>
             <MessageSquareText size={18} />
-            <span>Finance Coach</span>
+            <span>{t("coach.fabLabel")}</span>
           </>
         )}
       </button>

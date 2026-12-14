@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
 import { Plus, Repeat, TrendingDown, TrendingUp, X } from "lucide-react";
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
+import { translateCategory } from "../utils/localeFormat";
 
 function QuickAddForm({ onClose }) {
   const { addTransaction, currency, lifestyleConfig } = useFinance();
+  const { t } = useLanguage();
 
   const defaultCategory =
     lifestyleConfig.transactionCategories[3] ||
@@ -40,7 +43,7 @@ function QuickAddForm({ onClose }) {
       numericAmount <= 0 ||
       !form.date
     ) {
-      setFormError("Please enter a description, positive amount, and date.");
+      setFormError(t("modals.quickAdd.validationError"));
       return;
     }
 
@@ -72,35 +75,39 @@ function QuickAddForm({ onClose }) {
       <div className="tek-modal" onClick={(e) => e.stopPropagation()}>
         <div className="tek-modal-heading">
           <div>
-            <span className="tek-section-label">QUICK ENTRY</span>
-            <h2>Add transaction</h2>
+            <span className="tek-section-label">{t("modals.quickAdd.eyebrow")}</span>
+            <h2>{t("modals.quickAdd.title")}</h2>
           </div>
           <button
             type="button"
             className="tek-modal-close"
             onClick={() => !submitting && onClose()}
-            aria-label="Close"
+            aria-label={t("a11y.close")}
             disabled={submitting}
           >
-            <X size={20} />
+            <X size={20} aria-hidden="true" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit}>
-          {formError && <p className="tek-form-error">{formError}</p>}
+          {formError && (
+            <p className="tek-form-error" role="alert">
+              {formError}
+            </p>
+          )}
 
-          <label>Description</label>
+          <label>{t("transactions.description")}</label>
           <input
             required
             autoFocus
             type="text"
-            placeholder="e.g. Morning coffee, Rent, Monthly salary"
+            placeholder={t("transactions.descriptionPlaceholder")}
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
             disabled={submitting}
           />
 
-          <label>Type</label>
+          <label>{t("transactions.type")}</label>
           <div className="tek-type-selector">
             <button
               type="button"
@@ -108,7 +115,7 @@ function QuickAddForm({ onClose }) {
               onClick={() => setForm({ ...form, type: "expense" })}
               disabled={submitting}
             >
-              <TrendingDown size={17} /> Expense
+              <TrendingDown size={17} aria-hidden="true" /> {t("transactions.expense")}
             </button>
             <button
               type="button"
@@ -116,13 +123,15 @@ function QuickAddForm({ onClose }) {
               onClick={() => setForm({ ...form, type: "income" })}
               disabled={submitting}
             >
-              <TrendingUp size={17} /> Income
+              <TrendingUp size={17} aria-hidden="true" /> {t("transactions.income")}
             </button>
           </div>
 
           <div className="ll-modal-two-col">
             <div>
-              <label>Amount ({currency || "USD"})</label>
+              <label>
+                {t("transactions.amountWithCurrency", { currency: currency || "USD" })}
+              </label>
               <input
                 required
                 min="0.01"
@@ -136,7 +145,7 @@ function QuickAddForm({ onClose }) {
             </div>
 
             <div>
-              <label>Date</label>
+              <label>{t("transactions.date")}</label>
               <input
                 required
                 type="date"
@@ -149,7 +158,7 @@ function QuickAddForm({ onClose }) {
 
           <div className="ll-modal-two-col">
             <div>
-              <label>Category</label>
+              <label>{t("transactions.category")}</label>
               <select
                 value={form.category}
                 onChange={(e) => setForm({ ...form, category: e.target.value })}
@@ -157,7 +166,7 @@ function QuickAddForm({ onClose }) {
               >
                 {availableCategories.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {translateCategory(cat, t)}
                   </option>
                 ))}
               </select>
@@ -165,7 +174,7 @@ function QuickAddForm({ onClose }) {
 
             <div>
               <label className="ll-label-inline">
-                <Repeat size={13} /> Repeat
+                <Repeat size={13} aria-hidden="true" /> {t("transactions.repeat")}
               </label>
               <select
                 value={form.recurrenceInterval}
@@ -174,9 +183,9 @@ function QuickAddForm({ onClose }) {
                 }
                 disabled={submitting}
               >
-                <option value="none">One-time</option>
-                <option value="monthly">Repeat monthly</option>
-                <option value="weekly">Repeat weekly</option>
+                <option value="none">{t("transactions.oneTime")}</option>
+                <option value="monthly">{t("transactions.repeatMonthly")}</option>
+                <option value="weekly">{t("transactions.repeatWeekly")}</option>
               </select>
             </div>
           </div>
@@ -186,8 +195,8 @@ function QuickAddForm({ onClose }) {
             className="tek-add-button tek-submit-button"
             disabled={submitting}
           >
-            <Plus size={18} />
-            {submitting ? "Saving..." : "Save transaction"}
+            <Plus size={18} aria-hidden="true" />
+            {submitting ? t("modals.quickAdd.saving") : t("modals.quickAdd.saveButton")}
           </button>
         </form>
       </div>

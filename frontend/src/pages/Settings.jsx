@@ -1,8 +1,15 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useFinance } from "../context/FinanceContext";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import {
+  translateLifestyleField,
+  translatePersonaField,
+  translatePersonaName,
+  translatePersonaTrait,
+  translatePersonaWidget,
+} from "../utils/localeFormat";
 import API from "../services/api";
 import AppShell from "../components/AppShell";
 import ConfirmModal from "../components/ConfirmModal";
@@ -30,12 +37,13 @@ const defaultPreferences = {
   goalAlerts: true,
 };
 
-function SettingToggle({ checked, onChange }) {
+function SettingToggle({ checked, onChange, ariaLabel }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={ariaLabel}
       className={`tek-setting-toggle ${checked ? "enabled" : ""}`}
       onClick={() => onChange(!checked)}
     >
@@ -57,7 +65,11 @@ function Settings() {
     showToast,
   } = useFinance();
   const { logout, user, updateUser } = useAuth();
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, t, translateFor } = useLanguage();
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const [profile, setProfile] = useState(() => ({
     name: user?.name || "",
@@ -112,6 +124,7 @@ function Settings() {
             goalAlerts: p.goal_alerts,
             curatedProfile: p.curated_profile || null,
             surveyCompleted: Boolean(p.survey_completed),
+            language: p.language || "en-IN",
           };
 
           setPreferences(databasePreferences);
@@ -120,7 +133,7 @@ function Settings() {
       } catch (error) {
         console.error("Could not load settings:", error);
         if (!cancelled) {
-          setErrorMessage("Could not load latest settings. Showing cached values.");
+          setErrorMessage(tRef.current("settings.messages.loadCachedError"));
         }
       } finally {
         if (!cancelled) {
@@ -162,13 +175,13 @@ function Settings() {
     setErrorMessage("");
 
     if (!profile.name.trim() || !profile.email.trim()) {
-      setErrorMessage("Please enter your name and email address.");
+      setErrorMessage(t("settings.messages.profileValidation"));
       return;
     }
 
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailPattern.test(profile.email.trim())) {
-      setErrorMessage("Please enter a valid email address.");
+      setErrorMessage(t("settings.messages.emailValidation"));
       return;
     }
 
@@ -188,13 +201,12 @@ function Settings() {
       setProfile(savedProfile);
       updateUser(savedProfile, profileResponse.data.token);
 
-      setSavedMessage("Profile updated successfully.");
-      showToast("Profile saved.", "success");
+      setSavedMessage(t("settings.messages.profileUpdated"));
+      showToast(t("toasts.profileSaved"), "success");
     } catch (error) {
       console.error("Profile save failed:", error);
       setErrorMessage(
-        error.response?.data?.message ||
-          "Could not save profile. Please try again."
+        error.response?.data?.message || t("settings.messages.profileSaveError")
       );
     } finally {
       setSavingSection(null);
@@ -216,6 +228,7 @@ function Settings() {
         budgetAlerts: contextPreferences?.budgetAlerts ?? preferences.budgetAlerts,
         goalAlerts: contextPreferences?.goalAlerts ?? preferences.goalAlerts,
         weeklyReport: false,
+        language,
       });
 
       if (!res.data?.success) {
@@ -227,21 +240,26 @@ function Settings() {
         currency: nextCurrency,
         theme: "dark",
         lifestyleMode,
+        language,
       });
 
       if (res.data?.currencyConverted) {
         await reloadFinanceData();
-        setSavedMessage(`Display currency changed to ${nextCurrency} and all amounts converted.`);
-        showToast(`Converted amounts to ${nextCurrency}.`, "success");
+        setSavedMessage(
+          t("settings.messages.currencyConverted", { currency: nextCurrency })
+        );
+        showToast(
+          t("toasts.currencyConverted", { currency: nextCurrency }),
+          "success"
+        );
       } else {
-        setSavedMessage("Display currency saved.");
-        showToast("Display currency saved.", "success");
+        setSavedMessage(t("settings.messages.currencySaved"));
+        showToast(t("toasts.currencySaved"), "success");
       }
     } catch (error) {
       console.error("Currency save failed:", error);
       setErrorMessage(
-        error.response?.data?.message ||
-          "Could not update display currency. Please try again."
+        error.response?.data?.message || t("settings.messages.currencyError")
       );
     } finally {
       setSavingSection(null);
@@ -262,6 +280,7 @@ function Settings() {
         budgetAlerts: preferences.budgetAlerts,
         goalAlerts: preferences.goalAlerts,
         weeklyReport: false,
+        language,
       });
 
       if (!res.data?.success) {
@@ -276,15 +295,16 @@ function Settings() {
         notifications: preferences.notifications,
         budgetAlerts: preferences.budgetAlerts,
         goalAlerts: preferences.goalAlerts,
+        language,
       });
 
-      setSavedMessage("Notification preferences saved.");
-      showToast("Notification preferences saved.", "success");
+      setSavedMessage(t("settings.messages.notificationsSaved"));
+      showToast(t("toasts.notificationsSaved"), "success");
     } catch (error) {
       console.error("Notifications save failed:", error);
       setErrorMessage(
         error.response?.data?.message ||
-          "Could not save notification preferences. Please try again."
+          t("settings.messages.notificationsError")
       );
     } finally {
       setSavingSection(null);
@@ -305,28 +325,29 @@ function Settings() {
         budgetAlerts: defaultPreferences.budgetAlerts,
         goalAlerts: defaultPreferences.goalAlerts,
         weeklyReport: false,
+        language,
       });
 
       if (!preferencesResponse.data.success) {
         throw new Error("Could not reset preferences.");
       }
 
-      setPreferences({ ...defaultPreferences });
+      setPreferences({ ...defaultPreferences, language });
       updatePreferencesState({
         ...defaultPreferences,
+        language,
         curatedProfile,
       });
       if (preferencesResponse.data.currencyConverted) {
         await reloadFinanceData();
       }
 
-      setSavedMessage("Default preferences restored.");
-      showToast("Preferences restored to defaults.", "success");
+      setSavedMessage(t("settings.messages.defaultsRestored"));
+      showToast(t("toasts.defaultsRestored"), "success");
     } catch (error) {
       console.error("Settings reset failed:", error);
       setErrorMessage(
-        error.response?.data?.message ||
-          "Could not reset settings. Please try again."
+        error.response?.data?.message || t("settings.messages.resetError")
       );
     } finally {
       setSavingSection(null);
@@ -348,12 +369,28 @@ function Settings() {
   };
 
   const accentColor = curatedProfile?.accentColor || lifestyleConfig.accentColor;
+  const curatedArchetypeId = curatedProfile?.archetypeId || lifestyleMode;
+  const displayProfileTitle = curatedProfile?.archetypeName
+    ? translatePersonaName(
+        curatedProfile.archetypeId || curatedProfile.archetypeName,
+        t,
+        curatedProfile.archetypeName
+      )
+    : translateLifestyleField(lifestyleMode, "label", t, lifestyleConfig.label);
+  const displayProfileTagline = curatedProfile
+    ? translatePersonaField(
+        curatedArchetypeId,
+        "tagline",
+        t,
+        curatedProfile.tagline || t("settings.mlDefaultTagline")
+      )
+    : t("settings.mlDefaultTagline");
 
   return (
     <AppShell
       activePage="Settings"
-      title="Settings"
-      subtitle="Manage your curated financial profile, display currency, and alert preferences."
+      title={t("settings.title")}
+      subtitle={t("settings.subtitle")}
       pageClassName="tek-settings"
     >
       {savedMessage && (
@@ -385,14 +422,13 @@ function Settings() {
               <span className="bento-ml-badge" style={{ color: accentColor }}>
                 <Sparkles size={13} />
                 {curatedProfile?.confidence
-                  ? `ML Curated · ${curatedProfile.confidence}% match`
-                  : "Personalized Workspace"}
+                  ? t("settings.mlCuratedMatch", {
+                      percent: curatedProfile.confidence,
+                    })
+                  : t("settings.personalizedWorkspace")}
               </span>
-              <h2>{curatedProfile?.archetypeName || lifestyleConfig.label}</h2>
-              <p>
-                {curatedProfile?.tagline ||
-                  "Take the 30-second Financial DNA Check so LifeLedger automatically tailors your dashboard widget, accent color, and categories."}
-              </p>
+              <h2>{displayProfileTitle}</h2>
+              <p>{displayProfileTagline}</p>
             </div>
           </div>
 
@@ -401,7 +437,9 @@ function Settings() {
             className="bento-accent-btn"
             onClick={() => navigate("/onboarding")}
           >
-            {curatedProfile ? "Retake Financial DNA Quiz" : "Take Financial DNA Quiz"}{" "}
+            {curatedProfile
+              ? t("settings.retakeDnaQuiz")
+              : t("settings.takeDnaQuiz")}{" "}
             <ArrowRight size={15} />
           </button>
         </div>
@@ -411,7 +449,7 @@ function Settings() {
             {curatedProfile.topTraits.map((trait) => (
               <div key={trait.key} className="bento-ml-trait-card">
                 <div className="survey-trait-top">
-                  <span>{trait.label}</span>
+                  <span>{translatePersonaTrait(trait.key, t, trait.label)}</span>
                   <strong className="ll-tabular">{trait.score}%</strong>
                 </div>
                 <div className="bento-bar-track">
@@ -428,13 +466,25 @@ function Settings() {
         {curatedProfile && (
           <div className="bento-ml-meta-row">
             <span>
-              <Sliders size={14} /> Active dashboard widget:{" "}
-              <strong>{curatedProfile.focusWidgetLabel}</strong>
+              <Sliders size={14} /> {t("settings.activeDashboardWidget")}{" "}
+              <strong>
+                {translatePersonaWidget(
+                  curatedProfile.focusWidgetId,
+                  t,
+                  curatedProfile.focusWidgetLabel
+                )}
+              </strong>
             </span>
             {curatedProfile.secondaryArchetype && (
               <span>
-                Secondary tendency:{" "}
-                <strong>{curatedProfile.secondaryArchetype}</strong>
+                {t("settings.secondaryTendency")}{" "}
+                <strong>
+                  {translatePersonaName(
+                    curatedProfile.secondaryArchetype,
+                    t,
+                    curatedProfile.secondaryArchetype
+                  )}
+                </strong>
               </span>
             )}
           </div>
@@ -450,26 +500,26 @@ function Settings() {
               </span>
 
               <div>
-                <h2>Profile configuration</h2>
-                <p>Manage your personal account information</p>
+                <h2>{t("settings.profile")}</h2>
+                <p>{t("settings.profileSubtitle")}</p>
               </div>
             </div>
 
-            <label>DISPLAY NAME</label>
+            <label>{t("settings.name")}</label>
             <input
               type="text"
               value={profile.name}
               onChange={(e) => updateProfile("name", e.target.value)}
-              placeholder="Enter your name"
+              placeholder={t("settings.namePlaceholder")}
               disabled={savingSection === "profile" || loading}
             />
 
-            <label>EMAIL ADDRESS</label>
+            <label>{t("settings.email")}</label>
             <input
               type="email"
               value={profile.email}
               onChange={(e) => updateProfile("email", e.target.value)}
-              placeholder="Enter your email"
+              placeholder={t("settings.emailPlaceholder")}
               disabled={savingSection === "profile" || loading}
             />
 
@@ -480,7 +530,9 @@ function Settings() {
                 disabled={isBusy || loading}
               >
                 <Save size={15} />
-                {savingSection === "profile" ? "Saving..." : "Save profile"}
+                {savingSection === "profile"
+                  ? t("common.saving")
+                  : t("settings.saveProfile")}
               </button>
             </div>
           </form>
@@ -492,36 +544,47 @@ function Settings() {
               </span>
 
               <div>
-                <h2>Regional preferences</h2>
-                <p>Configure your financial display currency</p>
+                <h2>{t("settings.regionalTitle")}</h2>
+                <p>{t("settings.regionalSubtitle")}</p>
               </div>
             </div>
 
-            <label>DISPLAY CURRENCY</label>
+            <label>{t("settings.currency")}</label>
             <select
               value={preferences.currency || currency}
               onChange={(e) => updatePreference("currency", e.target.value)}
               disabled={savingSection === "currency" || loading}
             >
-              <option value="USD">US Dollar ($ USD)</option>
-              <option value="INR">Indian Rupee (₹ INR)</option>
-              <option value="EUR">Euro (€ EUR)</option>
-              <option value="GBP">British Pound (£ GBP)</option>
+              <option value="USD">{t("settings.currencies.USD")}</option>
+              <option value="INR">{t("settings.currencies.INR")}</option>
+              <option value="EUR">{t("settings.currencies.EUR")}</option>
+              <option value="GBP">{t("settings.currencies.GBP")}</option>
             </select>
 
-            <label style={{ marginTop: 18 }}>DISPLAY LANGUAGE</label>
+            <label style={{ marginTop: 18 }}>{t("settings.language")}</label>
             <select
               value={language}
               onChange={(e) => {
                 const lang = e.target.value;
                 setLanguage(lang);
-                showToast(`Language changed to ${lang === "te-IN" ? "తెలుగు" : lang === "hi-IN" ? "हिन्दी" : "English"}.`, "success");
+                const langLabel =
+                  lang === "te-IN"
+                    ? "తెలుగు"
+                    : lang === "hi-IN"
+                      ? "हिन्दी"
+                      : "English";
+                showToast(
+                  translateFor(lang, "settings.messages.languageChanged", {
+                    language: langLabel,
+                  }),
+                  "success"
+                );
               }}
               disabled={loading}
             >
-              <option value="en-IN">English (en-IN)</option>
-              <option value="te-IN">తెలుగు - Telugu (te-IN)</option>
-              <option value="hi-IN">हिन्दी - Hindi (hi-IN)</option>
+              <option value="en-IN">{t("settings.languages.en-IN")}</option>
+              <option value="te-IN">{t("settings.languages.te-IN")}</option>
+              <option value="hi-IN">{t("settings.languages.hi-IN")}</option>
             </select>
 
             <div className="tek-panel-save-row">
@@ -532,7 +595,9 @@ function Settings() {
                 disabled={isBusy || loading}
               >
                 <Save size={15} />
-                {savingSection === "currency" ? "Converting..." : "Save currency"}
+                {savingSection === "currency"
+                  ? t("settings.converting")
+                  : t("settings.saveCurrency")}
               </button>
             </div>
           </div>
@@ -546,44 +611,47 @@ function Settings() {
               </span>
 
               <div>
-                <h2>Notifications</h2>
-                <p>Control your live bell alerts and deadline reminders</p>
+                <h2>{t("settings.notificationsTitle")}</h2>
+                <p>{t("settings.notificationsSubtitle")}</p>
               </div>
             </div>
 
             <div className="tek-setting-row">
               <div>
-                <strong>All notifications</strong>
-                <span>Master toggle for alert bell notifications</span>
+                <strong>{t("settings.allNotifications")}</strong>
+                <span>{t("settings.allNotificationsDesc")}</span>
               </div>
 
               <SettingToggle
                 checked={preferences.notifications}
                 onChange={(value) => updatePreference("notifications", value)}
+                ariaLabel={t("settings.allNotifications")}
               />
             </div>
 
             <div className="tek-setting-row">
               <div>
-                <strong>Budget alerts</strong>
-                <span>Warn when spending reaches 80% or exceeds limits</span>
+                <strong>{t("settings.budgetAlerts")}</strong>
+                <span>{t("settings.budgetAlertsDesc")}</span>
               </div>
 
               <SettingToggle
                 checked={preferences.budgetAlerts}
                 onChange={(value) => updatePreference("budgetAlerts", value)}
+                ariaLabel={t("settings.budgetAlerts")}
               />
             </div>
 
             <div className="tek-setting-row">
               <div>
-                <strong>Goal reminders</strong>
-                <span>Alert on upcoming (30-day) or overdue goal deadlines</span>
+                <strong>{t("settings.goalReminders")}</strong>
+                <span>{t("settings.goalRemindersDesc")}</span>
               </div>
 
               <SettingToggle
                 checked={preferences.goalAlerts}
                 onChange={(value) => updatePreference("goalAlerts", value)}
+                ariaLabel={t("settings.goalReminders")}
               />
             </div>
 
@@ -595,7 +663,9 @@ function Settings() {
                 disabled={isBusy || loading}
               >
                 <Save size={15} />
-                {savingSection === "notifications" ? "Saving..." : "Save notifications"}
+                {savingSection === "notifications"
+                  ? t("common.saving")
+                  : t("settings.saveNotifications")}
               </button>
             </div>
           </div>
@@ -607,12 +677,10 @@ function Settings() {
               </span>
 
               <div>
-                <h2>Account &amp; preferences</h2>
-                <p>{user?.name || "Signed-in account"}</p>
+                <h2>{t("settings.accountPreferencesTitle")}</h2>
+                <p>{user?.name || t("settings.signedInAccount")}</p>
               </div>
             </div>
-
-
 
             <button
               type="button"
@@ -622,7 +690,7 @@ function Settings() {
               style={{ marginBottom: 12 }}
             >
               <RotateCcw size={16} />
-              Restore default preferences
+              {t("settings.restoreDefaults")}
             </button>
 
             <button
@@ -631,7 +699,7 @@ function Settings() {
               onClick={() => setConfirmAction("logout")}
             >
               <LogOut size={17} />
-              Sign out
+              {t("settings.logout")}
             </button>
           </div>
         </div>
@@ -639,9 +707,9 @@ function Settings() {
 
       <ConfirmModal
         open={confirmAction === "reset"}
-        title="Restore Default Preferences"
-        message="Reset currency and notification preferences to defaults? Your account profile and financial records will not be changed."
-        confirmLabel="Restore Defaults"
+        title={t("settings.resetModalTitle")}
+        message={t("settings.resetModalMessage")}
+        confirmLabel={t("settings.resetConfirm")}
         loading={savingSection === "reset"}
         onConfirm={executeResetSettings}
         onCancel={() => setConfirmAction(null)}
@@ -649,9 +717,9 @@ function Settings() {
 
       <ConfirmModal
         open={confirmAction === "logout"}
-        title="Log Out"
-        message="Are you sure you want to log out of LifeLedger?"
-        confirmLabel="Log Out"
+        title={t("settings.logoutModalTitle")}
+        message={t("settings.logoutModalMessage")}
+        confirmLabel={t("settings.logoutConfirm")}
         danger
         onConfirm={executeLogout}
         onCancel={() => setConfirmAction(null)}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell } from "lucide-react";
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
 import { getBudgetSpentForCurrentMonth } from "../utils/budgetCategories";
 
 function NotificationBell({ buttonClassName = "bento-circle-btn" }) {
@@ -13,6 +14,7 @@ function NotificationBell({ buttonClassName = "bento-circle-btn" }) {
     formatCurrency,
     preferences,
   } = useFinance();
+  const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
 
@@ -36,12 +38,16 @@ function NotificationBell({ buttonClassName = "bento-circle-btn" }) {
             severity: percentage >= 100 ? "danger" : "warning",
             heading:
               percentage > 100
-                ? "Over budget"
+                ? t("notifications.overBudget")
                 : percentage >= 100
-                  ? "Limit reached"
-                  : "Approaching limit",
+                  ? t("notifications.limitReached")
+                  : t("notifications.approachingLimit"),
             title: budget.name,
-            detail: `${formatCurrency(spent)} of ${formatCurrency(limit)} (${Math.round(percentage)}%)`,
+            detail: t("notifications.budgetDetail", {
+              spent: formatCurrency(spent),
+              limit: formatCurrency(limit),
+              percent: Math.round(percentage),
+            }),
             route: "/budgets",
           });
         }
@@ -69,18 +75,29 @@ function NotificationBell({ buttonClassName = "bento-circle-btn" }) {
           items.push({
             id: `goal-${goal.id}`,
             severity: "danger",
-            heading: "Goal past deadline",
+            heading: t("notifications.goalPastDeadline"),
             title: goal.name,
-            detail: `${formatCurrency(remainingAmount)} left · overdue by ${Math.abs(daysRemaining)}d`,
+            detail: t("notifications.goalOverdueDetail", {
+              remaining: formatCurrency(remainingAmount),
+              days: Math.abs(daysRemaining),
+            }),
             route: "/goals",
           });
         } else if (daysRemaining <= 30) {
           items.push({
             id: `goal-${goal.id}`,
             severity: "warning",
-            heading: "Goal deadline soon",
+            heading: t("notifications.goalDeadlineSoon"),
             title: goal.name,
-            detail: `${formatCurrency(remainingAmount)} left · ${daysRemaining === 0 ? "due today" : `${daysRemaining}d remaining`}`,
+            detail:
+              daysRemaining === 0
+                ? t("notifications.goalDueTodayDetail", {
+                    remaining: formatCurrency(remainingAmount),
+                  })
+                : t("notifications.goalRemainingDetail", {
+                    remaining: formatCurrency(remainingAmount),
+                    days: daysRemaining,
+                  }),
             route: "/goals",
           });
         }
@@ -95,6 +112,7 @@ function NotificationBell({ buttonClassName = "bento-circle-btn" }) {
     budgetAlertsEnabled,
     goalAlertsEnabled,
     formatCurrency,
+    t,
   ]);
 
   useEffect(() => {
@@ -115,26 +133,28 @@ function NotificationBell({ buttonClassName = "bento-circle-btn" }) {
       <button
         type="button"
         className={buttonClassName}
-        aria-label="Notifications"
+        aria-label={t("a11y.notifications")}
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <Bell size={18} />
+        <Bell size={18} aria-hidden="true" />
         {activeAlerts.length > 0 && <span className="bento-bell-dot" />}
       </button>
 
       {open && (
         <div className="tek-notification-popover bento-popover">
           <div className="tek-notification-header">
-            <strong>Notifications</strong>
+            <strong>{t("notifications.title")}</strong>
             <span>
-              {activeAlerts.length} {activeAlerts.length === 1 ? "alert" : "alerts"}
+              {activeAlerts.length === 1
+                ? t("notifications.alertSingular")
+                : t("notifications.alertPlural", { count: activeAlerts.length })}
             </span>
           </div>
 
           {!anyEnabled ? (
             <div className="tek-notification-empty">
-              <p>Alerts are turned off in Settings.</p>
+              <p>{t("notifications.alertsOff")}</p>
               <button
                 type="button"
                 className="tek-notification-link"
@@ -143,12 +163,12 @@ function NotificationBell({ buttonClassName = "bento-circle-btn" }) {
                   navigate("/settings");
                 }}
               >
-                Manage preferences →
+                {t("notifications.managePreferences")}
               </button>
             </div>
           ) : activeAlerts.length === 0 ? (
             <p className="tek-notification-empty-text">
-              Everything is on track. No budget or goal alerts right now.
+              {t("notifications.allOnTrack")}
             </p>
           ) : (
             <div className="tek-notification-list">

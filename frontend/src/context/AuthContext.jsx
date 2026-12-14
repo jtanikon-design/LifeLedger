@@ -39,6 +39,16 @@ export function AuthProvider({ children }) {
           console.error("Session verification failed:", error);
         }
 
+        try {
+          const rawStoredUser = localStorage.getItem("lifeledger-user");
+          const storedUserId = rawStoredUser ? JSON.parse(rawStoredUser)?.id : null;
+          if (storedUserId) {
+            localStorage.removeItem(`lifeledger-user-${storedUserId}-language`);
+          }
+        } catch {
+          // ignore malformed cached user
+        }
+        localStorage.removeItem("lifeledger-language");
         localStorage.removeItem("lifeledger-token");
         localStorage.removeItem("lifeledger-user");
 
@@ -125,7 +135,9 @@ export function AuthProvider({ children }) {
       localStorage.removeItem(`lifeledger-user-${currentUserId}-budgets`);
       localStorage.removeItem(`lifeledger-user-${currentUserId}-goals`);
       localStorage.removeItem(`lifeledger-user-${currentUserId}-preferences`);
+      localStorage.removeItem(`lifeledger-user-${currentUserId}-language`);
     }
+    localStorage.removeItem("lifeledger-language");
 
     setUser(null);
   };

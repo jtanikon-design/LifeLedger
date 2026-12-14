@@ -4,7 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom
 
 import { FinanceProvider } from "./context/FinanceContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { LanguageProvider } from "./context/LanguageContext";
+import { LanguageProvider, useLanguage } from "./context/LanguageContext";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Transactions = lazy(() => import("./pages/Transactions"));
@@ -20,17 +20,19 @@ const Register = lazy(() => import("./pages/Register"));
 const FinanceCoachDrawer = lazy(() => import("./components/FinanceCoachDrawer"));
 
 function RouteFallback() {
+  const { t } = useLanguage();
+
   return (
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand-header">
           <span className="bento-brand-word auth-wordmark">
-            LifeLedger
+            {t("app.name")}
             <span className="bento-brand-underline" aria-hidden="true" />
           </span>
         </div>
         <p className="auth-description" style={{ textAlign: "center", marginTop: 18 }}>
-          Loading workspace...
+          {t("app.loadingWorkspace")}
         </p>
       </div>
     </div>
@@ -39,6 +41,7 @@ function RouteFallback() {
 
 function ProtectedRoute() {
   const { isAuthenticated, loading, user } = useAuth();
+  const { t } = useLanguage();
 
   if (loading) {
     return (
@@ -46,12 +49,12 @@ function ProtectedRoute() {
         <div className="auth-card">
           <div className="auth-brand-header">
             <span className="bento-brand-word auth-wordmark">
-              LifeLedger
+              {t("app.name")}
               <span className="bento-brand-underline" aria-hidden="true" />
             </span>
           </div>
           <p className="auth-description" style={{ textAlign: "center", marginTop: 18 }}>
-            Restoring your session...
+            {t("app.restoringSession")}
           </p>
         </div>
       </div>

@@ -133,14 +133,20 @@ export function getCurrencyLocale(currency) {
   return map[currency] || "en-US";
 }
 
-export function formatMonthLabel(year, monthIndex, currency = "USD") {
-  return new Date(year, monthIndex, 1).toLocaleDateString(
-    getCurrencyLocale(currency),
-    {
-      month: "long",
-      year: "numeric",
-    }
-  );
+export function formatMonthLabel(year, monthIndex, currencyOrLocale = "USD") {
+  const isLocaleTag =
+    typeof currencyOrLocale === "string" && currencyOrLocale.includes("-");
+  const baseLocale = isLocaleTag
+    ? currencyOrLocale.trim()
+    : getCurrencyLocale(currencyOrLocale);
+  const resolvedLocale = baseLocale.includes("-u-")
+    ? baseLocale
+    : `${baseLocale}-u-nu-latn`;
+
+  return new Date(year, monthIndex, 1).toLocaleDateString(resolvedLocale, {
+    month: "long",
+    year: "numeric",
+  });
 }
 
 /**

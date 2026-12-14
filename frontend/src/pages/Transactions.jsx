@@ -33,14 +33,18 @@ import {
   RotateCcw,
   Check,
 } from "lucide-react";
-import { getCurrencyLocale } from "../utils/budgetCategories";
+import {
+  formatLocalizedDate,
+  translateCategory,
+  translateLifestyleField,
+} from "../utils/localeFormat";
 
-const formatDate = (date, locale = "en-US") =>
-  new Date(`${date}T00:00:00`).toLocaleDateString(locale, {
+const formatDate = (date, locale = "en-IN") =>
+  formatLocalizedDate(date, locale, {
     day: "2-digit",
     month: "short",
     year: "numeric",
-  });
+  }) || String(date || "");
 
 /* =========================================================
    CSV UTILITIES (RFC-4180 SAFE PARSE & EXPORT)
@@ -99,7 +103,7 @@ function normalizeCsvDate(raw) {
   return new Date().toISOString().slice(0, 10);
 }
 
-function parseBankCsvText(text, fallbackCategory = "Other") {
+function parseBankCsvText(text, fallbackCategory = "Other", t) {
   const lines = String(text || "")
     .replace(/^\uFEFF/, "")
     .split(/\r?\n/)
@@ -107,7 +111,12 @@ function parseBankCsvText(text, fallbackCategory = "Other") {
     .filter(Boolean);
 
   if (lines.length < 2) {
-    return { rows: [], error: "CSV must include a header row and at least one transaction row." };
+    return {
+      rows: [],
+      error: t
+        ? t("transactions.csv.errorMinRows")
+        : "CSV must include a header row and at least one transaction row.",
+    };
   }
 
   const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
@@ -125,7 +134,9 @@ function parseBankCsvText(text, fallbackCategory = "Other") {
   if (titleCol === -1 && amountCol === -1 && debitCol === -1 && creditCol === -1) {
     return {
       rows: [],
-      error: "Could not detect Description or Amount columns. Try downloading the sample CSV format.",
+      error: t
+        ? t("transactions.csv.errorColumns")
+        : "Could not detect Description or Amount columns. Try downloading the sample CSV format.",
     };
   }
 
@@ -185,7 +196,12 @@ function parseBankCsvText(text, fallbackCategory = "Other") {
   }
 
   if (rows.length === 0) {
-    return { rows: [], error: "No valid transactions with positive amounts found in this CSV." };
+    return {
+      rows: [],
+      error: t
+        ? t("transactions.csv.errorNoPositiveRows")
+        : "No valid transactions with positive amounts found in this CSV.",
+    };
   }
 
   return { rows, error: "" };
@@ -207,10 +223,18 @@ function Transactions() {
     totalExpenses,
     formatCurrency,
     currency,
+    lifestyleMode,
     lifestyleConfig,
     showToast,
   } = useFinance();
-  const { language } = useLanguage();
+  const { language, locale, t } = useLanguage();
+
+  const localizedModeLabel = translateLifestyleField(
+    lifestyleMode,
+    "label",
+    t,
+    lifestyleConfig.label
+  );
 
   const defaultCategory =
     lifestyleConfig.transactionCategories[3] ||
@@ -225,8 +249,6 @@ function Transactions() {
     date: new Date().toISOString().slice(0, 10),
     recurrenceInterval: "none",
   });
-
-  const dateLocale = getCurrencyLocale(currency);
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
@@ -300,13 +322,13 @@ function Transactions() {
       .sort((a, b) => b.localeCompare(a))
       .map((ym) => {
         const [y, m] = ym.split("-").map(Number);
-        const label = new Date(y, m - 1, 1).toLocaleDateString(dateLocale, {
+        const label = formatLocalizedDate(new Date(y, m - 1, 1), locale, {
           month: "short",
           year: "numeric",
         });
         return { value: ym, label };
       });
-  }, [transactions, dateLocale]);
+  }, [transactions, locale]);
 
   const categoryFilterOptions = useMemo(() => {
     const set = new Set();
@@ -335,9 +357,16 @@ function Transactions() {
     const filtered = transactions.filter((item) => {
       const title = String(item.title || "").toLowerCase();
       const category = String(item.category || "").toLowerCase();
+      const localizedCategory = translateCategory(
+        item.category || "",
+        t
+      ).toLowerCase();
 
       const matchesSearch =
-        !query || title.includes(query) || category.includes(query);
+        !query ||
+        title.includes(query) ||
+        category.includes(query) ||
+        localizedCategory.includes(query);
       const matchesType = filter === "all" || item.type === filter;
       const matchesMonth =
         monthFilter === "all" || String(item.date || "").startsWith(monthFilter);
@@ -360,7 +389,7 @@ function Transactions() {
       }
       return new Date(b.date) - new Date(a.date);
     });
-  }, [transactions, search, filter, monthFilter, categoryFilter, sortBy]);
+  }, [transactions, search, filter, monthFilter, categoryFilter, sortBy, t]);
 
   const viewIncome = useMemo(
     () =>
@@ -420,7 +449,7 @@ function Transactions() {
       numericAmount <= 0 ||
       !form.date
     ) {
-      setFormError("Please enter a valid description, positive amount, and date.");
+      setFormError(t("transactions.validationError"));
       return;
     }
 
@@ -471,7 +500,7 @@ function Transactions() {
 
     setScanError("");
     if (file.size > 5 * 1024 * 1024) {
-      setScanError("Image is larger than 5 MB. Please pick a smaller receipt photo.");
+      setScanError(t("transactions.receipt.tooLargeError"));
       return;
     }
 
@@ -489,27 +518,29 @@ function Transactions() {
 
         const extracted = res.data?.extracted;
         if (!extracted) {
-          throw new Error("Could not extract receipt fields.");
+          throw new Error(t("transactions.receipt.extractFailed"));
         }
 
         setEditingId(null);
         setForm({
-          title: extracted.title || "Scanned Receipt",
+          title: extracted.title || t("transactions.receipt.scannedDefaultTitle"),
           amount: extracted.amount ? String(extracted.amount) : "",
           category: extracted.category || defaultCategory,
           type: extracted.type === "income" ? "income" : "expense",
           date: extracted.date || new Date().toISOString().slice(0, 10),
         });
-        setScanSummaryNote(extracted.itemsSummary || "Auto-filled from receipt photo.");
+        setScanSummaryNote(
+          extracted.itemsSummary || t("transactions.receipt.autoFilledNote")
+        );
         setShowScanModal(false);
         setScanPreview("");
         setShowModal(true);
-        showToast("Receipt scanned! Review and save your transaction.", "success");
+        showToast(t("transactions.receipt.scannedToast"), "success");
       } catch (err) {
         setScanError(
           err.response?.data?.message ||
             err.message ||
-            "Could not scan receipt image."
+            t("transactions.receipt.scanFailed")
         );
       } finally {
         setScanLoading(false);
@@ -529,7 +560,7 @@ function Transactions() {
     const reader = new FileReader();
     reader.onload = () => {
       const text = String(reader.result || "");
-      const { rows, error } = parseBankCsvText(text, defaultCategory);
+      const { rows, error } = parseBankCsvText(text, defaultCategory, t);
       if (error) {
         setCsvError(error);
         setCsvPreviewRows([]);
@@ -578,7 +609,7 @@ function Transactions() {
   // CSV EXPORT HANDLER
   const handleExportCsv = () => {
     if (filteredTransactions.length === 0) {
-      showToast("No transactions to export.", "info");
+      showToast(t("transactions.noTransactionsToExport"), "info");
       return;
     }
 
@@ -605,12 +636,15 @@ function Transactions() {
     link.download = `lifeledger-transactions-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    showToast(`Exported ${filteredTransactions.length} transactions to CSV.`, "success");
+    showToast(
+      t("transactions.exportedCount", { count: filteredTransactions.length }),
+      "success"
+    );
   };
 
   const applyExtractedTransaction = (ext, fallbackNote, openModalDirectly = false) => {
     const normalized = {
-      title: ext.title || "Quick Entry",
+      title: ext.title || t("transactions.smartFill.quickEntryFallback"),
       amount:
         ext.amount !== "" && ext.amount !== undefined && Number(ext.amount) > 0
           ? Number(ext.amount)
@@ -723,15 +757,17 @@ function Transactions() {
       });
 
       if (res.data?.success && res.data.extracted) {
-        applyExtractedTransaction(res.data.extracted, "Ready to save.");
+        applyExtractedTransaction(
+          res.data.extracted,
+          t("transactions.smartFill.readyToSaveNote")
+        );
         setSmartText("");
       } else {
-        setSmartError(res.data?.message || "Could not parse that text.");
+        setSmartError(res.data?.message || t("transactions.smartFill.parseFailed"));
       }
     } catch (err) {
       setSmartError(
-        err.response?.data?.message ||
-          "Could not parse text right now. Please try again."
+        err.response?.data?.message || t("transactions.smartFill.parseFailed")
       );
     } finally {
       setSmartParsing(false);
@@ -752,7 +788,8 @@ function Transactions() {
       const dataUrl = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onloadend = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(new Error("Could not read recorded audio."));
+        reader.onerror = () =>
+          reject(new Error(t("transactions.smartFill.readAudioFailed")));
         reader.readAsDataURL(blob);
       });
 
@@ -764,7 +801,9 @@ function Transactions() {
       });
 
       if (!res.data?.success) {
-        throw new Error(res.data?.message || "Could not transcribe voice.");
+        throw new Error(
+          res.data?.message || t("transactions.smartFill.transcribeFailed")
+        );
       }
 
       const transcript = res.data.transcript || "";
@@ -777,22 +816,26 @@ function Transactions() {
         Number(ext.amount) > 0
       ) {
         setSmartText("");
-        applyExtractedTransaction(ext, `Heard: "${transcript}"`);
+        applyExtractedTransaction(
+          ext,
+          t("transactions.smartFill.heardNote", { transcript })
+        );
       } else if (transcript) {
         setSmartText(transcript);
         setSmartError(
-          res.data.message ||
-            "Transcribed your voice above. Add an amount if missing, then click Smart Fill."
+          res.data.needsClarification
+            ? t("transactions.smartFill.voiceClarificationHint")
+            : res.data.message || t("transactions.smartFill.voiceClarificationHint")
         );
-        showToast("Voice converted to text.", "info");
+        showToast(t("transactions.smartFill.voiceConvertedToast"), "info");
       } else {
-        setSmartError("No speech detected. Try speaking closer to your microphone.");
+        setSmartError(t("transactions.smartFill.noSpeechDetected"));
       }
     } catch (err) {
       setSmartError(
         err.response?.data?.message ||
           err.message ||
-          "Could not transcribe voice right now. Please try again."
+          t("transactions.smartFill.transcribeFailed")
       );
     } finally {
       setVoiceState("idle");
@@ -803,15 +846,13 @@ function Transactions() {
   const startBrowserSpeechFallback = () => {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
-      setSmartError(
-        "Voice recording is not supported in this browser. Try Chrome, Edge, or Safari."
-      );
+      setSmartError(t("transactions.smartFill.micUnsupportedDetailed"));
       return;
     }
 
     setSmartError("");
     const recognition = new SpeechRec();
-    recognition.lang = "en-US";
+    recognition.lang = language || "en-IN";
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     speechRecRef.current = recognition;
@@ -837,9 +878,9 @@ function Transactions() {
       speechRecRef.current = null;
       setVoiceState("idle");
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setSmartError("Microphone access was blocked. Allow microphone permissions and try again.");
+        setSmartError(t("transactions.smartFill.micBlocked"));
       } else if (event.error !== "aborted") {
-        setSmartError("Could not capture speech. Please try again.");
+        setSmartError(t("transactions.smartFill.captureFailed"));
       }
     };
 
@@ -850,7 +891,7 @@ function Transactions() {
       if (!voiceCanceledRef.current && finalTranscript) {
         await parseSmartTextString(
           finalTranscript,
-          "Voice transcribed — review and save your transaction."
+          t("transactions.smartFill.voiceTranscribedNote")
         );
       }
     };
@@ -915,7 +956,7 @@ function Transactions() {
         if (blob.size < 400) {
           setVoiceState("idle");
           setVoiceSeconds(0);
-          setSmartError("Recording was too short. Speak your transaction clearly and try again.");
+          setSmartError(t("transactions.smartFill.recordingTooShort"));
           return;
         }
 
@@ -967,13 +1008,11 @@ function Transactions() {
       cleanupVoiceResources();
       setVoiceState("idle");
       if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
-        setSmartError(
-          "Microphone access was denied. Please allow microphone permission in your browser to use voice entry."
-        );
+        setSmartError(t("transactions.smartFill.micPermissionDenied"));
       } else if (err?.name === "NotFoundError") {
-        setSmartError("No microphone was detected on this device.");
+        setSmartError(t("transactions.smartFill.noMicDetected"));
       } else {
-        setSmartError("Could not access your microphone. Please try again.");
+        setSmartError(t("transactions.smartFill.micAccessFailed"));
       }
     }
   };
@@ -1023,9 +1062,9 @@ function Transactions() {
   return (
     <AppShell
       activePage="Transactions"
-      eyebrow={`${lifestyleConfig.label.toUpperCase()} LEDGER`}
-      title="Transactions"
-      subtitle="Log inflows and expenses, scan receipts, speak entries, or import bank CSVs."
+      eyebrow={t("transactions.ledgerEyebrow", { mode: localizedModeLabel })}
+      title={t("transactions.title")}
+      subtitle={t("transactions.subtitle")}
       pageClassName="tek-transactions"
       headerAction={
         <div className="bento-tool-row">
@@ -1038,7 +1077,7 @@ function Transactions() {
               setShowScanModal(true);
             }}
           >
-            <ScanLine size={16} /> Scan Receipt
+            <ScanLine size={16} /> {t("transactions.receipt.scanButton")}
           </button>
 
           <button
@@ -1051,7 +1090,7 @@ function Transactions() {
               setShowCsvModal(true);
             }}
           >
-            <Upload size={16} /> Import CSV
+            <Upload size={16} /> {t("transactions.csv.importButton")}
           </button>
 
           <button
@@ -1059,11 +1098,11 @@ function Transactions() {
             type="button"
             onClick={handleExportCsv}
           >
-            <Download size={16} /> Export
+            <Download size={16} /> {t("transactions.exportButtonShort")}
           </button>
 
           <button className="tek-add-button" type="button" onClick={openAddModal}>
-            <Plus size={18} /> Add Transaction
+            <Plus size={18} /> {t("transactions.addTransaction")}
           </button>
         </div>
       }
@@ -1072,46 +1111,68 @@ function Transactions() {
         <div className="tek-stat-card bento-3d-card bento-stagger-1">
           <div className="tek-stat-top">
             <span className="tek-stat-icon income"><TrendingUp size={19} /></span>
-            <span className="tek-stat-change">{hasActiveFilters ? "FILTERED" : "INFLOW"}</span>
+            <span className="tek-stat-change">
+              {hasActiveFilters
+                ? t("transactions.stats.filtered")
+                : t("transactions.stats.inflow")}
+            </span>
           </div>
           <span className="tek-stat-label">
-            {hasActiveFilters ? "MATCHING INCOME" : "TOTAL INCOME"}
+            {hasActiveFilters
+              ? t("transactions.stats.matchingIncome")
+              : t("transactions.stats.totalIncomeLabel")}
           </span>
           <h2 className="ll-tabular">{formatCurrency(viewIncome)}</h2>
           <div className="tek-stat-foot">
-            {hasActiveFilters ? "In current filter view" : "All recorded inflows"}
+            {hasActiveFilters
+              ? t("transactions.stats.inCurrentFilter")
+              : t("transactions.stats.allRecordedInflows")}
           </div>
         </div>
 
         <div className="tek-stat-card bento-3d-card bento-stagger-2">
           <div className="tek-stat-top">
             <span className="tek-stat-icon expense"><TrendingDown size={19} /></span>
-            <span className="tek-stat-change">{hasActiveFilters ? "FILTERED" : "OUTFLOW"}</span>
+            <span className="tek-stat-change">
+              {hasActiveFilters
+                ? t("transactions.stats.filtered")
+                : t("transactions.stats.outflow")}
+            </span>
           </div>
           <span className="tek-stat-label">
-            {hasActiveFilters ? "MATCHING EXPENSES" : "TOTAL EXPENSES"}
+            {hasActiveFilters
+              ? t("transactions.stats.matchingExpenses")
+              : t("transactions.stats.totalExpensesLabel")}
           </span>
           <h2 className="ll-tabular">{formatCurrency(viewExpenses)}</h2>
           <div className="tek-stat-foot">
-            {hasActiveFilters ? "In current filter view" : "All recorded expenses"}
+            {hasActiveFilters
+              ? t("transactions.stats.inCurrentFilter")
+              : t("transactions.stats.allRecordedExpenses")}
           </div>
         </div>
 
         <div className="tek-stat-card bento-3d-card bento-stagger-3">
           <div className="tek-stat-top">
             <span className="tek-stat-icon"><Receipt size={19} /></span>
-            <span className="tek-stat-change">RECORDED</span>
+            <span className="tek-stat-change">
+              {t("transactions.stats.recorded")}
+            </span>
           </div>
           <span className="tek-stat-label">
-            {hasActiveFilters ? "MATCHING RECORDS" : "TOTAL RECORDS"}
+            {hasActiveFilters
+              ? t("transactions.stats.matchingRecords")
+              : t("transactions.stats.totalRecords")}
           </span>
           <h2 className="ll-tabular">
             {hasActiveFilters ? filteredTransactions.length : transactions.length}
           </h2>
           <div className="tek-stat-foot">
             {hasActiveFilters
-              ? `Out of ${transactions.length} total entries`
-              : "Saved entries"}
+              ? t("transactions.stats.outOfTotalEntries", {
+                  count: transactions.length,
+                })
+              : t("transactions.stats.savedEntries")}
           </div>
         </div>
       </section>
@@ -1131,11 +1192,11 @@ function Transactions() {
             </div>
 
             <div className="bento-voice-status-text">
-              <strong>Listening...</strong>
+              <strong>{t("transactions.smartFill.listening")}</strong>
               <span>
                 {smartText
                   ? `"${smartText}"`
-                  : 'Say e.g. "Paid 18.50 for Uber yesterday" or "Received 1200 freelance payment"'}
+                  : t("transactions.smartFill.listeningExample")}
               </span>
             </div>
 
@@ -1146,7 +1207,7 @@ function Transactions() {
               className="bento-voice-cancel-btn"
               onClick={handleCancelVoiceRecording}
             >
-              Cancel
+              {t("common.cancel")}
             </button>
 
             <button
@@ -1154,7 +1215,8 @@ function Transactions() {
               className="bento-voice-stop-btn"
               onClick={handleStopVoiceRecording}
             >
-              <Square size={12} fill="currentColor" /> Stop &amp; Fill
+              <Square size={12} fill="currentColor" />{" "}
+              {t("transactions.smartFill.stopAndFill")}
             </button>
           </div>
         ) : voiceState === "transcribing" ? (
@@ -1163,8 +1225,8 @@ function Transactions() {
               <Loader2 size={16} className="ll-spin" />
             </span>
             <div className="bento-voice-status-text">
-              <strong>Converting voice to transaction...</strong>
-              <span>Transcribing audio and filling merchant, category, date, and amount</span>
+              <strong>{t("transactions.smartFill.convertingTitle")}</strong>
+              <span>{t("transactions.smartFill.convertingSubtitle")}</span>
             </div>
           </div>
         ) : (
@@ -1174,7 +1236,7 @@ function Transactions() {
             </span>
             <input
               type="text"
-              placeholder='Smart Fill: type, speak, or paste a bank SMS (e.g. "Paid 18.50 for Uber yesterday")'
+              placeholder={t("transactions.smartFill.placeholder")}
               value={smartText}
               onChange={(e) => {
                 setSmartText(e.target.value);
@@ -1188,17 +1250,19 @@ function Transactions() {
               className="bento-voice-mic-btn"
               onClick={handleStartVoiceRecording}
               disabled={smartParsing}
-              title="Speak a transaction"
-              aria-label="Record voice transaction"
+              title={t("transactions.smartFill.speakTooltip")}
+              aria-label={t("transactions.smartFill.recordVoiceAria")}
             >
-              <Mic size={15} /> Voice
+              <Mic size={15} /> {t("transactions.smartFill.voiceButton")}
             </button>
             <button
               type="submit"
               className="bento-accent-btn bento-smart-entry-btn"
               disabled={smartParsing || !smartText.trim()}
             >
-              {smartParsing ? "Parsing..." : "Smart Fill"}
+              {smartParsing
+                ? t("transactions.smartFill.parsing")
+                : t("transactions.smartFill.badge")}
             </button>
           </form>
         )}
@@ -1206,7 +1270,11 @@ function Transactions() {
 
         {/* 1-TAP CONFIRM & SAVE PREVIEW CARD */}
         {smartPreview && (
-          <div className="ll-smart-preview-card" role="region" aria-label="Confirm parsed transaction">
+          <div
+            className="ll-smart-preview-card"
+            role="region"
+            aria-label={t("transactions.smartFill.confirmParsedAria")}
+          >
             <div className="ll-smart-preview-info">
               <div className="ll-smart-preview-top">
                 <strong>{smartPreview.title}</strong>
@@ -1216,11 +1284,15 @@ function Transactions() {
                 </span>
               </div>
               <div className="ll-smart-preview-meta">
-                <span>{smartPreview.type === "income" ? "Income" : "Expense"}</span>
+                <span>
+                  {smartPreview.type === "income"
+                    ? t("transactions.income")
+                    : t("transactions.expense")}
+                </span>
                 <span aria-hidden="true">·</span>
-                <span>{smartPreview.category}</span>
+                <span>{translateCategory(smartPreview.category, t)}</span>
                 <span aria-hidden="true">·</span>
-                <span>{formatDate(smartPreview.date, dateLocale)}</span>
+                <span>{formatDate(smartPreview.date, locale)}</span>
                 {smartPreview.note && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -1238,7 +1310,9 @@ function Transactions() {
                 disabled={smartSaving}
               >
                 <Check size={14} />
-                {smartSaving ? "Saving..." : "Save now"}
+                {smartSaving
+                  ? t("common.saving")
+                  : t("transactions.smartFill.saveNow")}
               </button>
               <button
                 type="button"
@@ -1246,15 +1320,15 @@ function Transactions() {
                 onClick={handleEditSmartPreview}
                 disabled={smartSaving}
               >
-                <Pencil size={13} /> Edit
+                <Pencil size={13} /> {t("common.edit")}
               </button>
               <button
                 type="button"
                 className="ll-smart-dismiss-btn"
                 onClick={() => setSmartPreview(null)}
                 disabled={smartSaving}
-                aria-label="Dismiss preview"
-                title="Dismiss"
+                aria-label={t("transactions.smartFill.dismissPreview")}
+                title={t("transactions.smartFill.dismiss")}
               >
                 <X size={15} />
               </button>
@@ -1266,11 +1340,15 @@ function Transactions() {
       <section className="tek-panel tek-inventory-panel bento-3d-card bento-stagger-4">
         <div className="tek-section-heading">
           <div>
-            <span className="tek-section-label">ACTIVITY HISTORY</span>
-            <h3>Transaction Ledger</h3>
+            <span className="tek-section-label">
+              {t("transactions.activityHistory")}
+            </span>
+            <h3>{t("transactions.ledgerTitle")}</h3>
           </div>
           <span className="tek-record-count">
-            {filteredTransactions.length} RECORDS FOUND
+            {t("transactions.recordsFound", {
+              count: filteredTransactions.length,
+            })}
           </span>
         </div>
 
@@ -1279,7 +1357,7 @@ function Transactions() {
             <Search size={18} />
             <input
               type="text"
-              placeholder="Search transactions or categories..."
+              placeholder={t("transactions.searchPlaceholder")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -1289,11 +1367,11 @@ function Transactions() {
             <div className="tek-filter-control">
               <CalendarDays size={15} />
               <select
-                aria-label="Filter by month"
+                aria-label={t("a11y.filterByMonth")}
                 value={monthFilter}
                 onChange={(e) => setMonthFilter(e.target.value)}
               >
-                <option value="all">All months</option>
+                <option value="all">{t("transactions.filterAllMonths")}</option>
                 {monthFilterOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
@@ -1306,14 +1384,14 @@ function Transactions() {
             <div className="tek-filter-control">
               <Filter size={15} />
               <select
-                aria-label="Filter by category"
+                aria-label={t("a11y.filterByCategory")}
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
               >
-                <option value="all">All categories</option>
+                <option value="all">{t("transactions.filterAllCategories")}</option>
                 {categoryFilterOptions.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {translateCategory(cat, t)}
                   </option>
                 ))}
               </select>
@@ -1323,13 +1401,13 @@ function Transactions() {
             <div className="tek-filter-control">
               <Filter size={15} />
               <select
-                aria-label="Filter by type"
+                aria-label={t("a11y.filterByType")}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               >
-                <option value="all">All types</option>
-                <option value="income">Income only</option>
-                <option value="expense">Expenses only</option>
+                <option value="all">{t("transactions.filterAll")}</option>
+                <option value="income">{t("transactions.filterIncome")}</option>
+                <option value="expense">{t("transactions.filterExpense")}</option>
               </select>
               <ChevronDown size={14} />
             </div>
@@ -1337,14 +1415,14 @@ function Transactions() {
             <div className="tek-filter-control">
               <ArrowUpDown size={15} />
               <select
-                aria-label="Sort transactions"
+                aria-label={t("a11y.sortTransactions")}
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
               >
-                <option value="date_desc">Newest first</option>
-                <option value="date_asc">Oldest first</option>
-                <option value="amount_desc">Highest amount</option>
-                <option value="amount_asc">Lowest amount</option>
+                <option value="date_desc">{t("transactions.sortNewest")}</option>
+                <option value="date_asc">{t("transactions.sortOldest")}</option>
+                <option value="amount_desc">{t("transactions.sortHighest")}</option>
+                <option value="amount_asc">{t("transactions.sortLowest")}</option>
               </select>
               <ChevronDown size={14} />
             </div>
@@ -1354,9 +1432,9 @@ function Transactions() {
                 type="button"
                 className="ll-reset-filters-btn"
                 onClick={resetFilters}
-                title="Clear all filters"
+                title={t("a11y.clearAllFilters")}
               >
-                <RotateCcw size={13} /> Reset
+                <RotateCcw size={13} /> {t("transactions.resetFilters")}
               </button>
             )}
           </div>
@@ -1364,11 +1442,11 @@ function Transactions() {
 
         <div className="tek-inventory-table">
           <div className="tek-inventory-header">
-            <span>DESCRIPTION</span>
-            <span>CATEGORY</span>
-            <span>DATE</span>
-            <span>AMOUNT</span>
-            <span>ACTION</span>
+            <span>{t("transactions.description")}</span>
+            <span>{t("transactions.category")}</span>
+            <span>{t("transactions.date")}</span>
+            <span>{t("transactions.amount")}</span>
+            <span>{t("transactions.action")}</span>
           </div>
 
           {filteredTransactions.length > 0 ? (
@@ -1383,21 +1461,33 @@ function Transactions() {
                   <div>
                     <strong>{item.title}</strong>
                     <span className="ll-tx-submeta">
-                      {item.type === "income" ? "INFLOW" : "EXPENSE"}
-                      {Boolean(item.is_recurring) && item.recurrence_interval && item.recurrence_interval !== "none" && (
-                        <>
-                          {" · "}
-                          <Repeat size={11} className="ll-inline-icon" /> Repeats {item.recurrence_interval}
-                        </>
-                      )}
+                      {item.type === "income"
+                        ? t("transactions.inflowTag")
+                        : t("transactions.expenseTag")}
+                      {Boolean(item.is_recurring) &&
+                        item.recurrence_interval &&
+                        item.recurrence_interval !== "none" && (
+                          <>
+                            {" · "}
+                            <Repeat size={11} className="ll-inline-icon" />{" "}
+                            {t("transactions.repeatsInterval", {
+                              interval: t(
+                                `transactions.recurrenceIntervals.${item.recurrence_interval}`,
+                                { defaultValue: item.recurrence_interval }
+                              ),
+                            })}
+                          </>
+                        )}
                     </span>
                   </div>
                 </div>
 
-                <span className="tek-category-tag">{item.category}</span>
+                <span className="tek-category-tag">
+                  {translateCategory(item.category, t)}
+                </span>
 
                 <span className="tek-inventory-date">
-                  <CalendarDays size={14} /> {formatDate(item.date, dateLocale)}
+                  <CalendarDays size={14} /> {formatDate(item.date, locale)}
                 </span>
 
                 <strong className={`tek-inventory-amount ll-tabular ${item.type}`}>
@@ -1409,8 +1499,8 @@ function Transactions() {
                   <button
                     type="button"
                     className="tek-edit-button"
-                    title="Edit transaction"
-                    aria-label={`Edit ${item.title}`}
+                    title={t("transactions.editTooltip")}
+                    aria-label={t("a11y.editItem", { name: item.title })}
                     onClick={() => openEditModal(item)}
                   >
                     <Pencil size={15} />
@@ -1419,8 +1509,8 @@ function Transactions() {
                   <button
                     type="button"
                     className="tek-delete-button"
-                    title="Delete transaction"
-                    aria-label={`Delete ${item.title}`}
+                    title={t("transactions.deleteTooltip")}
+                    aria-label={t("a11y.deleteItem", { name: item.title })}
                     onClick={() => setPendingDelete(item)}
                   >
                     <Trash2 size={16} />
@@ -1431,16 +1521,19 @@ function Transactions() {
           ) : (
             <div className="tek-empty-state">
               <Receipt size={34} />
-              <h3>No records found</h3>
-              <p>Try another search, scan a receipt, or import a bank CSV.</p>
+              <h3>{t("transactions.emptyTitle")}</h3>
+              <p>{t("transactions.emptySubtitle")}</p>
             </div>
           )}
         </div>
 
         <div className="tek-database-footer">
-          <span>Transaction summary</span>
+          <span>{t("transactions.transactionSummary")}</span>
           <span>
-            Showing {filteredTransactions.length} of {transactions.length} records
+            {t("transactions.showingOfRecords", {
+              shown: filteredTransactions.length,
+              total: transactions.length,
+            })}
           </span>
         </div>
       </section>
@@ -1455,15 +1548,21 @@ function Transactions() {
             <div className="tek-modal-heading">
               <div>
                 <span className="tek-section-label">
-                  {editingId !== null ? "EDIT ENTRY" : "NEW ENTRY"}
+                  {editingId !== null
+                    ? t("transactions.editEntryEyebrow")
+                    : t("transactions.newEntryEyebrow")}
                 </span>
-                <h2>{editingId !== null ? "Edit transaction" : "Add transaction"}</h2>
+                <h2>
+                  {editingId !== null
+                    ? t("transactions.editTransaction")
+                    : t("transactions.addTransaction")}
+                </h2>
               </div>
               <button
                 type="button"
                 className="tek-modal-close"
                 onClick={() => !submitting && setShowModal(false)}
-                aria-label="Close"
+                aria-label={t("a11y.close")}
                 disabled={submitting}
               >
                 <X size={20} />
@@ -1474,7 +1573,8 @@ function Transactions() {
               <div className="bento-ai-banner">
                 <Sparkles size={15} />
                 <span>
-                  <strong>Auto-filled:</strong> {scanSummaryNote}
+                  <strong>{t("transactions.autoFilledPrefix")}</strong>{" "}
+                  {scanSummaryNote}
                 </span>
               </div>
             )}
@@ -1482,17 +1582,17 @@ function Transactions() {
             <form onSubmit={handleSubmitTransaction}>
               {formError && <p className="tek-form-error">{formError}</p>}
 
-              <label>Transaction name</label>
+              <label>{t("transactions.transactionName")}</label>
               <input
                 required
                 type="text"
-                placeholder="e.g. Monthly groceries or Rent"
+                placeholder={t("transactions.transactionNamePlaceholder")}
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
                 disabled={submitting}
               />
 
-              <label>Transaction type</label>
+              <label>{t("transactions.transactionType")}</label>
               <div className="tek-type-selector">
                 <button
                   type="button"
@@ -1500,7 +1600,7 @@ function Transactions() {
                   onClick={() => setForm({ ...form, type: "income" })}
                   disabled={submitting}
                 >
-                  <TrendingUp size={17} /> Income
+                  <TrendingUp size={17} /> {t("transactions.income")}
                 </button>
                 <button
                   type="button"
@@ -1508,23 +1608,31 @@ function Transactions() {
                   onClick={() => setForm({ ...form, type: "expense" })}
                   disabled={submitting}
                 >
-                  <TrendingDown size={17} /> Expense
+                  <TrendingDown size={17} /> {t("transactions.expense")}
                 </button>
               </div>
 
-              <label>Amount ({currency || "USD"})</label>
+              <label>
+                {t("transactions.amountWithCurrency", {
+                  currency: currency || "USD",
+                })}
+              </label>
               <input
                 required
                 min="0.01"
                 step="any"
                 type="number"
-                placeholder="Enter amount"
+                placeholder={t("transactions.enterAmount")}
                 value={form.amount}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })}
                 disabled={submitting}
               />
 
-              <label>Category ({lifestyleConfig.label})</label>
+              <label>
+                {t("transactions.categoryWithMode", {
+                  mode: localizedModeLabel,
+                })}
+              </label>
               <select
                 value={form.category}
                 onChange={(e) => setForm({ ...form, category: e.target.value })}
@@ -1532,14 +1640,14 @@ function Transactions() {
               >
                 {availableCategories.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {translateCategory(cat, t)}
                   </option>
                 ))}
               </select>
 
               <div className="ll-modal-two-col">
                 <div>
-                  <label>Date</label>
+                  <label>{t("transactions.date")}</label>
                   <input
                     required
                     type="date"
@@ -1551,7 +1659,7 @@ function Transactions() {
 
                 <div>
                   <label className="ll-label-inline">
-                    <Repeat size={13} /> Repeat
+                    <Repeat size={13} /> {t("transactions.repeat")}
                   </label>
                   <select
                     value={form.recurrenceInterval || "none"}
@@ -1560,9 +1668,9 @@ function Transactions() {
                     }
                     disabled={submitting}
                   >
-                    <option value="none">One-time</option>
-                    <option value="monthly">Repeat monthly</option>
-                    <option value="weekly">Repeat weekly</option>
+                    <option value="none">{t("transactions.oneTime")}</option>
+                    <option value="monthly">{t("transactions.repeatMonthly")}</option>
+                    <option value="weekly">{t("transactions.repeatWeekly")}</option>
                   </select>
                 </div>
               </div>
@@ -1574,10 +1682,10 @@ function Transactions() {
               >
                 {editingId !== null ? <Pencil size={17} /> : <Plus size={18} />}
                 {submitting
-                  ? "Saving..."
+                  ? t("common.saving")
                   : editingId !== null
-                    ? "Save changes"
-                    : "Save transaction"}
+                    ? t("transactions.saveChanges")
+                    : t("transactions.saveTransaction")}
               </button>
             </form>
           </div>
@@ -1593,14 +1701,16 @@ function Transactions() {
           <div className="tek-modal" onClick={(e) => e.stopPropagation()}>
             <div className="tek-modal-heading">
               <div>
-                <span className="tek-section-label">SMART SCANNER</span>
-                <h2>Receipt Scanner</h2>
+                <span className="tek-section-label">
+                  {t("transactions.receipt.eyebrow")}
+                </span>
+                <h2>{t("transactions.receipt.title")}</h2>
               </div>
               <button
                 type="button"
                 className="tek-modal-close"
                 onClick={() => !scanLoading && setShowScanModal(false)}
-                aria-label="Close"
+                aria-label={t("a11y.close")}
                 disabled={scanLoading}
               >
                 <X size={20} />
@@ -1608,7 +1718,7 @@ function Transactions() {
             </div>
 
             <p className="bento-modal-desc">
-              Upload a photo of any receipt or invoice to automatically extract the merchant, grand total, date, and best category.
+              {t("transactions.receipt.description")}
             </p>
 
             {scanError && <p className="tek-form-error">{scanError}</p>}
@@ -1630,7 +1740,7 @@ function Transactions() {
               {scanPreview ? (
                 <img
                   src={scanPreview}
-                  alt="Receipt preview"
+                  alt={t("transactions.receipt.previewAlt")}
                   className="bento-scan-preview"
                 />
               ) : (
@@ -1638,10 +1748,10 @@ function Transactions() {
               )}
               <strong>
                 {scanLoading
-                  ? "Analyzing receipt..."
-                  : "Click to upload receipt photo"}
+                  ? t("transactions.receipt.analyzing")
+                  : t("transactions.receipt.clickToUpload")}
               </strong>
-              <span>PNG, JPG, or WEBP up to 5 MB</span>
+              <span>{t("transactions.receipt.fileLimitHint")}</span>
             </button>
           </div>
         </div>
@@ -1656,14 +1766,16 @@ function Transactions() {
           <div className="tek-modal bento-modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="tek-modal-heading">
               <div>
-                <span className="tek-section-label">BULK IMPORT</span>
-                <h2>Smart Bank CSV Import</h2>
+                <span className="tek-section-label">
+                  {t("transactions.csv.eyebrow")}
+                </span>
+                <h2>{t("transactions.csv.title")}</h2>
               </div>
               <button
                 type="button"
                 className="tek-modal-close"
                 onClick={() => !csvImporting && setShowCsvModal(false)}
-                aria-label="Close"
+                aria-label={t("a11y.close")}
                 disabled={csvImporting}
               >
                 <X size={20} />
@@ -1672,14 +1784,14 @@ function Transactions() {
 
             <div className="bento-csv-top-bar">
               <p className="bento-modal-desc">
-                Auto-detects Date, Description, Amount/Debit/Credit, Type &amp; Category columns and skips exact duplicates.
+                {t("transactions.csv.description")}
               </p>
               <button
                 type="button"
                 className="bento-small-pill-btn"
                 onClick={handleDownloadSampleCsv}
               >
-                <Download size={13} /> Sample CSV
+                <Download size={13} /> {t("transactions.csv.sampleButton")}
               </button>
             </div>
 
@@ -1702,10 +1814,10 @@ function Transactions() {
               <FileSpreadsheet size={26} />
               <strong>
                 {csvFileName
-                  ? `Selected: ${csvFileName}`
-                  : "Choose a .CSV bank statement"}
+                  ? t("transactions.csv.selectedFile", { name: csvFileName })
+                  : t("transactions.csv.chooseFile")}
               </strong>
-              <span>Up to 250 transactions per upload</span>
+              <span>{t("transactions.csv.maxRowsHint")}</span>
             </button>
 
             {csvPreviewRows.length > 0 && (
@@ -1713,8 +1825,11 @@ function Transactions() {
                 <div className="bento-csv-preview-head">
                   <CheckCircle2 size={15} />
                   <span>
-                    Ready to import <strong>{csvPreviewRows.length}</strong> transaction
-                    {csvPreviewRows.length === 1 ? "" : "s"}
+                    {csvPreviewRows.length === 1
+                      ? t("transactions.csv.readyToImportSingular")
+                      : t("transactions.csv.readyToImport", {
+                          count: csvPreviewRows.length,
+                        })}
                   </span>
                 </div>
 
@@ -1723,7 +1838,9 @@ function Transactions() {
                     <div key={`${row.title}-${idx}`} className="bento-csv-row">
                       <span className="bento-csv-date">{row.date}</span>
                       <strong className="bento-csv-title">{row.title}</strong>
-                      <span className="bento-csv-cat">{row.category}</span>
+                      <span className="bento-csv-cat">
+                        {translateCategory(row.category, t)}
+                      </span>
                       <span className={`bento-csv-amt ll-tabular ${row.type}`}>
                         {row.type === "income" ? "+" : "-"}
                         {formatCurrency(row.amount)}
@@ -1732,7 +1849,9 @@ function Transactions() {
                   ))}
                   {csvPreviewRows.length > 6 && (
                     <div className="bento-csv-more">
-                      + {csvPreviewRows.length - 6} more rows
+                      {t("transactions.csv.moreRows", {
+                        count: csvPreviewRows.length - 6,
+                      })}
                     </div>
                   )}
                 </div>
@@ -1745,8 +1864,10 @@ function Transactions() {
                 >
                   <Upload size={16} />
                   {csvImporting
-                    ? "Importing..."
-                    : `Import ${csvPreviewRows.length} transactions`}
+                    ? t("transactions.csv.importing")
+                    : t("transactions.csv.importConfirm", {
+                        count: csvPreviewRows.length,
+                      })}
                 </button>
               </div>
             )}
@@ -1756,9 +1877,11 @@ function Transactions() {
 
       <ConfirmModal
         open={Boolean(pendingDelete)}
-        title="Delete Transaction"
-        message={`Permanently delete "${pendingDelete?.title || "this transaction"}"?`}
-        confirmLabel="Delete"
+        title={t("transactions.confirmDeleteTitle")}
+        message={t("transactions.deleteMessageSimple", {
+          title: pendingDelete?.title || t("transactions.thisTransaction"),
+        })}
+        confirmLabel={t("common.delete")}
         danger
         loading={deleting}
         onConfirm={handleConfirmDelete}

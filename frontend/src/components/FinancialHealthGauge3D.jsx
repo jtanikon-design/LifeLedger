@@ -53,8 +53,11 @@ export default function FinancialHealthGauge3D({ score, status }) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height, false);
+    renderer.domElement.style.position = "absolute";
+    renderer.domElement.style.inset = "0";
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
+    renderer.domElement.style.display = "block";
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -137,20 +140,31 @@ export default function FinancialHealthGauge3D({ score, status }) {
       satelliteGroup.add(mesh);
     }
 
-    const resizeObserver = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const w = Math.max(160, Math.round(entry.contentRect.width));
-      const h = Math.max(120, Math.round(entry.contentRect.height));
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
-    });
-    resizeObserver.observe(mount);
-
     let disposed = false;
     let rafId = 0;
+    let resizeRafId = 0;
+    let lastW = width;
+    let lastH = height;
     const clock = new THREE.Clock();
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry || disposed) return;
+      const w = Math.max(160, Math.round(entry.contentRect.width));
+      const h = Math.max(120, Math.round(entry.contentRect.height));
+      if (w === lastW && h === lastH) return;
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        if (disposed) return;
+        lastW = w;
+        lastH = h;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+      });
+    });
+    resizeObserver.observe(mount);
 
     function tick() {
       if (disposed) return;
@@ -187,6 +201,7 @@ export default function FinancialHealthGauge3D({ score, status }) {
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      cancelAnimationFrame(resizeRafId);
       resizeObserver.disconnect();
       envRT.dispose();
       renderer.dispose();

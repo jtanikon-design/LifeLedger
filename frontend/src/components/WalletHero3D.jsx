@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { useLanguage } from "../context/LanguageContext";
 
 function createRoundedRectShape(width, height, radius) {
   const x = -width / 2;
@@ -87,6 +88,7 @@ function detectSoftwareWebGL() {
 }
 
 export default function WalletHero3D({ accentColor = "#ff5226" }) {
+  const { t } = useLanguage();
   const stageRef = useRef(null);
   const mountRef = useRef(null);
   const accentColorRef = useRef(accentColor);
@@ -129,6 +131,8 @@ export default function WalletHero3D({ accentColor = "#ff5226" }) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
+    renderer.domElement.style.position = "absolute";
+    renderer.domElement.style.inset = "0";
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.display = "block";
@@ -514,24 +518,35 @@ export default function WalletHero3D({ accentColor = "#ff5226" }) {
     stage.addEventListener("pointermove", onPointerMove, { passive: true });
     stage.addEventListener("pointerleave", onPointerLeave);
 
-    // ResizeObserver for crisp responsive sizing
-    const resizeObserver = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const nextW = Math.max(160, Math.round(entry.contentRect.width));
-      const nextH = Math.max(120, Math.round(entry.contentRect.height));
-      camera.aspect = nextW / nextH;
-      camera.updateProjectionMatrix();
-      renderer.setSize(nextW, nextH, false);
-    });
-    resizeObserver.observe(mount);
-
     // Software WebGL GPU-paced frame scheduler
     const gl = renderer.getContext();
     let disposed = false;
     let rafId = 0;
+    let resizeRafId = 0;
     let timerId = 0;
+    let lastW = width;
+    let lastH = height;
     let introProgress = 0;
+
+    // ResizeObserver for crisp responsive sizing (deferred to rAF to avoid loop notifications)
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry || disposed) return;
+      const nextW = Math.max(160, Math.round(entry.contentRect.width));
+      const nextH = Math.max(120, Math.round(entry.contentRect.height));
+      if (nextW === lastW && nextH === lastH) return;
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        if (disposed) return;
+        lastW = nextW;
+        lastH = nextH;
+        camera.aspect = nextW / nextH;
+        camera.updateProjectionMatrix();
+        renderer.setSize(nextW, nextH, false);
+      });
+    });
+    resizeObserver.observe(mount);
 
     function afterDraw(next) {
       if (disposed) return;
@@ -658,6 +673,7 @@ export default function WalletHero3D({ accentColor = "#ff5226" }) {
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      cancelAnimationFrame(resizeRafId);
       window.clearTimeout(timerId);
       resizeObserver.disconnect();
       stage.removeEventListener("pointermove", onPointerMove);
@@ -680,8 +696,8 @@ export default function WalletHero3D({ accentColor = "#ff5226" }) {
     <div
       ref={stageRef}
       className="bento-wallet-3d-stage"
-      aria-label="Interactive 3D sculpted wallet"
-      title="Move cursor over wallet to inspect in 3D"
+      aria-label={t("a11y.wallet3dLabel")}
+      title={t("a11y.wallet3dTooltip")}
     >
       <div
         className="bento-wallet-3d-glow"

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -10,159 +10,79 @@ import {
 } from "lucide-react";
 
 import { useFinance } from "../context/FinanceContext";
+import { useLanguage } from "../context/LanguageContext";
+import {
+  formatPercent,
+  translatePersonaField,
+  translatePersonaName,
+  translatePersonaTrait,
+  translatePersonaWidget,
+} from "../utils/localeFormat";
+
+const LANGUAGE_CODES = ["en-IN", "te-IN", "hi-IN"];
+
+const CURRENCY_OPTIONS = [
+  { code: "USD", label: "$ USD" },
+  { code: "INR", label: "₹ INR" },
+  { code: "EUR", label: "€ EUR" },
+  { code: "GBP", label: "£ GBP" },
+];
 
 const SURVEY_STEPS = [
   {
     key: "incomeSource",
-    title: "How does your money usually come in?",
-    subtitle: "Helps our model calibrate your cash-flow runway and income rhythm.",
-    options: [
-      {
-        value: "salary",
-        label: "Steady salary or paycheck",
-        hint: "Regular monthly or bi-weekly income",
-      },
-      {
-        value: "allowance",
-        label: "Allowance, stipend, or part-time",
-        hint: "Fixed monthly pool to stretch smartly",
-      },
-      {
-        value: "freelance",
-        label: "Freelance or variable income",
-        hint: "Project-based or irregular inflows",
-      },
-      {
-        value: "pooled",
-        label: "Combined household or shared pool",
-        hint: "Joint income covering recurring bills",
-      },
-    ],
+    options: ["salary", "allowance", "freelance", "pooled"],
   },
   {
     key: "moneyCircle",
-    title: "Who do you typically manage money with?",
-    subtitle: "Shapes your default categories and whether group tools sit front and center.",
-    options: [
-      {
-        value: "solo",
-        label: "Just myself",
-        hint: "Full control over personal cash flow & goals",
-      },
-      {
-        value: "roommates",
-        label: "Roommates or campus friends",
-        hint: "Frequent shared groceries, rent, and hangouts",
-      },
-      {
-        value: "family",
-        label: "Partner or family household",
-        hint: "Essentials, utilities, and shared milestones",
-      },
-      {
-        value: "event_crew",
-        label: "Trip group or celebration crew",
-        hint: "Coordinating bookings, dinners, and fair splits",
-      },
-    ],
+    options: ["solo", "roommates", "family", "event_crew"],
   },
   {
     key: "primaryGoal",
-    title: "What matters most to you right now?",
-    subtitle: "Determines which metrics and dashboard insights get top billing.",
-    options: [
-      {
-        value: "build_wealth",
-        label: "Grow savings & hit big goals",
-        hint: "Maximize savings rate and track targets",
-      },
-      {
-        value: "stretch_daily",
-        label: "Stay under a daily spending cap",
-        hint: "Know exactly how much is safe to spend today",
-      },
-      {
-        value: "balance_household",
-        label: "Balance essentials vs. lifestyle",
-        hint: "Keep fixed bills, groceries, and savings healthy",
-      },
-      {
-        value: "coordinate_splits",
-        label: "Track who owes whom cleanly",
-        hint: "Settle shared bills with minimum transfers",
-      },
-    ],
+    options: ["build_wealth", "stretch_daily", "balance_household", "coordinate_splits"],
   },
   {
     key: "splitFrequency",
-    title: "How often do you split bills with others?",
-    subtitle: "Calibrates the weight placed on group settlement features.",
-    options: [
-      {
-        value: "rarely",
-        label: "Rarely",
-        hint: "Almost all expenses are solo",
-      },
-      {
-        value: "sometimes",
-        label: "A few times a month",
-        hint: "Occasional dinners or outings",
-      },
-      {
-        value: "weekly",
-        label: "Every week",
-        hint: "Regular shared rides, meals, or utilities",
-      },
-      {
-        value: "constantly",
-        label: "Constantly (trips & events)",
-        hint: "Managing an active shared group tab",
-      },
-    ],
+    options: ["rarely", "sometimes", "weekly", "constantly"],
   },
   {
     key: "guardrailStyle",
-    title: "Which dashboard guardrail helps you stay on track?",
-    subtitle: "Our ML model combines this with your answers to curate your dashboard widget.",
-    options: [
-      {
-        value: "category_caps",
-        label: "Monthly category budgets",
-        hint: "Clear spending caps for food, shopping & bills",
-      },
-      {
-        value: "daily_cap",
-        label: "Daily safe-to-spend limit",
-        hint: "Dynamic daily allowance based on days left",
-      },
-      {
-        value: "rule_50_30_20",
-        label: "50 / 30 / 20 allocation tracker",
-        hint: "Automatic essentials, lifestyle & savings split",
-      },
-      {
-        value: "group_pool",
-        label: "Live group splits & settlements",
-        hint: "Instant view of shared spend and who owes whom",
-      },
-    ],
+    options: ["category_caps", "daily_cap", "rule_50_30_20", "group_pool"],
   },
 ];
 
 function OnboardingSurvey() {
   const navigate = useNavigate();
   const { currency, curatedProfile, submitSurvey } = useFinance();
+  const { language, locale, setLanguage, isHydrating, t } = useLanguage();
 
   const [stepIndex, setStepIndex] = useState(0);
-  const [selectedCurrency, setSelectedCurrency] = useState(currency || "USD");
+  const [manualCurrency, setManualCurrency] = useState(null);
+  const [languageExplicitlySelected, setLanguageExplicitlySelected] = useState(false);
   const [answers, setAnswers] = useState(() => curatedProfile?.answers || {});
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [result, setResult] = useState(null);
+  const lastLanguagePromiseRef = useRef(null);
 
+  const selectedCurrency = manualCurrency || currency || "USD";
   const currentStep = SURVEY_STEPS[stepIndex];
   const progressPct = ((stepIndex + 1) / SURVEY_STEPS.length) * 100;
 
+  const handleLanguageSelect = (langCode) => {
+    setLanguageExplicitlySelected(true);
+    lastLanguagePromiseRef.current = Promise.resolve(setLanguage(langCode)).catch(() => {});
+  };
+
+  const buildLanguagePayload = () => {
+    if (languageExplicitlySelected || !isHydrating) {
+      return { language };
+    }
+    return {};
+  };
+
   const handleSelectOption = async (value) => {
+    setSubmitError("");
     const nextAnswers = {
       ...answers,
       [currentStep.key]: value,
@@ -174,33 +94,60 @@ function OnboardingSurvey() {
       return;
     }
 
-    // Final step -> run backend ML classifier
+    // Final step -> wait for any in-flight language save, then run backend ML classifier
     setSubmitting(true);
+    if (lastLanguagePromiseRef.current) {
+      await lastLanguagePromiseRef.current;
+    }
     const response = await submitSurvey({
       answers: nextAnswers,
       currency: selectedCurrency,
+      ...buildLanguagePayload(),
       skip: false,
     });
     setSubmitting(false);
 
     if (response?.curatedProfile) {
       setResult(response.curatedProfile);
+    } else {
+      setSubmitError(t("onboarding.submitFailed"));
     }
   };
 
   const handleSkip = async () => {
+    setSubmitError("");
     setSubmitting(true);
-    await submitSurvey({ currency: selectedCurrency, skip: true });
+    if (lastLanguagePromiseRef.current) {
+      await lastLanguagePromiseRef.current;
+    }
+    await submitSurvey({
+      currency: selectedCurrency,
+      ...buildLanguagePayload(),
+      skip: true,
+    });
     setSubmitting(false);
     navigate("/");
   };
+
+  const localizedArchetypeName = result
+    ? translatePersonaField(result.lifestyleMode, "name", t, result.archetypeName)
+    : "";
+  const localizedTagline = result
+    ? translatePersonaField(result.lifestyleMode, "tagline", t, result.tagline)
+    : "";
+  const localizedFocusWidget = result
+    ? translatePersonaWidget(result.focusWidget, t, result.focusWidgetLabel)
+    : "";
+  const localizedSecondaryArchetype = result
+    ? translatePersonaName(result.secondaryArchetype, t, result.secondaryArchetype)
+    : "";
 
   return (
     <div className="auth-page survey-page">
       <div className="auth-card survey-card">
         <div className="survey-top-bar">
           <span className="bento-brand-word survey-wordmark">
-            LifeLedger
+            {t("app.name")}
             <span className="bento-brand-underline" aria-hidden="true" />
           </span>
 
@@ -211,7 +158,7 @@ function OnboardingSurvey() {
               onClick={handleSkip}
               disabled={submitting}
             >
-              Skip for now
+              {t("onboarding.skipForNow")}
             </button>
           )}
         </div>
@@ -220,9 +167,14 @@ function OnboardingSurvey() {
           <>
             <div className="survey-progress-meta">
               <span>
-                Step {stepIndex + 1} of {SURVEY_STEPS.length} · Financial DNA Check
+                {t("onboarding.stepProgress", {
+                  current: stepIndex + 1,
+                  total: SURVEY_STEPS.length,
+                })}
               </span>
-              <span className="ll-tabular">{Math.round(progressPct)}%</span>
+              <span className="ll-tabular">
+                {formatPercent(Math.round(progressPct), locale)}
+              </span>
             </div>
             <div className="bento-bar-track survey-progress-track">
               <div
@@ -231,21 +183,44 @@ function OnboardingSurvey() {
               />
             </div>
 
+            <div className="survey-currency-row survey-language-row">
+              <span>{t("onboarding.preferredLanguage")}</span>
+              <div
+                className="survey-currency-pills"
+                role="group"
+                aria-label={t("onboarding.preferredLanguage")}
+              >
+                {LANGUAGE_CODES.map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    className={language === code ? "active" : ""}
+                    aria-pressed={language === code}
+                    onClick={() => handleLanguageSelect(code)}
+                    disabled={submitting}
+                  >
+                    {t(`onboarding.languageOptions.${code}`)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {stepIndex === 0 && (
               <div className="survey-currency-row">
-                <span>Preferred currency</span>
-                <div className="survey-currency-pills" role="group" aria-label="Currency">
-                  {[
-                    { code: "USD", label: "$ USD" },
-                    { code: "INR", label: "₹ INR" },
-                    { code: "EUR", label: "€ EUR" },
-                    { code: "GBP", label: "£ GBP" },
-                  ].map((item) => (
+                <span>{t("onboarding.preferredCurrency")}</span>
+                <div
+                  className="survey-currency-pills"
+                  role="group"
+                  aria-label={t("onboarding.preferredCurrency")}
+                >
+                  {CURRENCY_OPTIONS.map((item) => (
                     <button
                       key={item.code}
                       type="button"
                       className={selectedCurrency === item.code ? "active" : ""}
-                      onClick={() => setSelectedCurrency(item.code)}
+                      aria-pressed={selectedCurrency === item.code}
+                      onClick={() => setManualCurrency(item.code)}
+                      disabled={submitting}
                     >
                       {item.label}
                     </button>
@@ -255,23 +230,29 @@ function OnboardingSurvey() {
             )}
 
             <div className="survey-question-block" key={currentStep.key}>
-              <h2>{currentStep.title}</h2>
-              <p className="survey-subtitle">{currentStep.subtitle}</p>
+              <h2>{t(`onboarding.steps.${currentStep.key}.title`)}</h2>
+              <p className="survey-subtitle">
+                {t(`onboarding.steps.${currentStep.key}.subtitle`)}
+              </p>
 
               <div className="survey-options-grid">
-                {currentStep.options.map((option) => {
-                  const isChosen = answers[currentStep.key] === option.value;
+                {currentStep.options.map((optionValue) => {
+                  const isChosen = answers[currentStep.key] === optionValue;
                   return (
                     <button
-                      key={option.value}
+                      key={optionValue}
                       type="button"
                       className={`survey-option-card ${isChosen ? "selected" : ""}`}
-                      onClick={() => handleSelectOption(option.value)}
+                      onClick={() => handleSelectOption(optionValue)}
                       disabled={submitting}
                     >
                       <div className="survey-option-copy">
-                        <strong>{option.label}</strong>
-                        <span>{option.hint}</span>
+                        <strong>
+                          {t(`onboarding.steps.${currentStep.key}.${optionValue}.label`)}
+                        </strong>
+                        <span>
+                          {t(`onboarding.steps.${currentStep.key}.${optionValue}.hint`)}
+                        </span>
                       </div>
                       <span className="survey-option-arrow" aria-hidden="true">
                         {isChosen ? <Check size={16} /> : <ArrowRight size={16} />}
@@ -282,6 +263,12 @@ function OnboardingSurvey() {
               </div>
             </div>
 
+            {submitError && (
+              <p className="auth-error" role="alert" style={{ marginTop: 14 }}>
+                {submitError}
+              </p>
+            )}
+
             <div className="survey-footer-nav">
               {stepIndex > 0 ? (
                 <button
@@ -290,41 +277,43 @@ function OnboardingSurvey() {
                   onClick={() => setStepIndex((prev) => prev - 1)}
                   disabled={submitting}
                 >
-                  <ArrowLeft size={14} /> Back
+                  <ArrowLeft size={14} aria-hidden="true" /> {t("common.back")}
                 </button>
               ) : (
                 <span className="survey-footnote">
-                  <Brain size={14} /> Tailors layout, widgets &amp; categories automatically
+                  <Brain size={14} aria-hidden="true" /> {t("onboarding.footnote")}
                 </span>
               )}
 
               {submitting && (
-                <span className="survey-analyzing">
-                  Running profile classifier...
-                </span>
+                <span className="survey-analyzing">{t("onboarding.analyzing")}</span>
               )}
             </div>
           </>
         ) : (
           <div className="survey-result-view">
             <div className="survey-result-kicker">
-              <Sparkles size={15} /> ML Profile Match ·{" "}
-              <strong className="ll-tabular">{result.confidence}% confidence</strong>
+              <Sparkles size={15} aria-hidden="true" /> {t("onboarding.matchKicker")}{" "}
+              <strong className="ll-tabular">
+                {t("onboarding.confidence", { percent: result.confidence })}
+              </strong>
             </div>
 
-            <h2 className="survey-result-title">{result.archetypeName}</h2>
-            <p className="survey-subtitle">{result.tagline}</p>
+            <h2 className="survey-result-title">{localizedArchetypeName}</h2>
+            <p className="survey-subtitle">{localizedTagline}</p>
 
             <div className="survey-traits-box">
               <div className="survey-traits-head">
-                <Sliders size={14} /> Top behavioral signals detected
+                <Sliders size={14} aria-hidden="true" /> {t("onboarding.topSignals")}
               </div>
               <div className="survey-traits-list">
                 {(result.topTraits || []).map((trait) => (
                   <div key={trait.key} className="survey-trait-row">
                     <div className="survey-trait-top">
-                      <span>{trait.label}</span>
-                      <strong className="ll-tabular">{trait.score}%</strong>
+                      <span>{translatePersonaTrait(trait.key, t, trait.label)}</span>
+                      <strong className="ll-tabular">
+                        {formatPercent(trait.score, locale)}
+                      </strong>
                     </div>
                     <div className="bento-bar-track">
                       <div
@@ -342,12 +331,12 @@ function OnboardingSurvey() {
 
             <div className="survey-curation-summary">
               <div>
-                <span>Dashboard widget</span>
-                <strong>{result.focusWidgetLabel}</strong>
+                <span>{t("onboarding.dashboardWidget")}</span>
+                <strong>{localizedFocusWidget}</strong>
               </div>
               <div>
-                <span>Secondary tendency</span>
-                <strong>{result.secondaryArchetype}</strong>
+                <span>{t("onboarding.secondaryTendency")}</span>
+                <strong>{localizedSecondaryArchetype}</strong>
               </div>
             </div>
 
@@ -357,7 +346,8 @@ function OnboardingSurvey() {
                 className="bento-accent-btn survey-launch-btn"
                 onClick={() => navigate("/")}
               >
-                Open my curated workspace <ArrowRight size={16} />
+                {t("onboarding.openWorkspace")}{" "}
+                <ArrowRight size={16} aria-hidden="true" />
               </button>
 
               <button
@@ -368,7 +358,7 @@ function OnboardingSurvey() {
                   setStepIndex(0);
                 }}
               >
-                Adjust answers
+                {t("onboarding.adjustAnswers")}
               </button>
             </div>
           </div>
