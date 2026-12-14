@@ -145,7 +145,8 @@ export default function FinancialHealthGauge3D({ score, status }) {
     let resizeRafId = 0;
     let lastW = width;
     let lastH = height;
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
 
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -168,8 +169,9 @@ export default function FinancialHealthGauge3D({ score, status }) {
 
     function tick() {
       if (disposed) return;
-      const delta = Math.min(clock.getDelta(), 0.05);
-      const elapsed = clock.elapsedTime;
+      timer.update();
+      const delta = Math.min(timer.getDelta(), 0.05);
+      const elapsed = timer.getElapsed();
 
       const s = scoreRef.current;
       const targetScore = s === null || s === undefined ? 75 : Math.max(0, Math.min(100, Number(s)));
@@ -202,6 +204,7 @@ export default function FinancialHealthGauge3D({ score, status }) {
       disposed = true;
       cancelAnimationFrame(rafId);
       cancelAnimationFrame(resizeRafId);
+      timer.dispose();
       resizeObserver.disconnect();
       envRT.dispose();
       renderer.dispose();

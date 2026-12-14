@@ -496,7 +496,8 @@ export default function WalletHero3D({ accentColor = "#ff5226" }) {
 
     // Pre-allocated animation helpers (zero GC inside loop)
     const dummy = new THREE.Object3D();
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
 
     // Pointer interaction on the hero card
     const onPointerMove = (e) => {
@@ -584,8 +585,9 @@ export default function WalletHero3D({ accentColor = "#ff5226" }) {
     function tick() {
       if (disposed) return;
 
-      const delta = Math.min(clock.getDelta(), 0.05);
-      const elapsed = clock.elapsedTime;
+      timer.update();
+      const delta = Math.min(timer.getDelta(), 0.05);
+      const elapsed = timer.getElapsed();
 
       // Crisp 3D entrance settle
       introProgress = Math.min(1, introProgress + delta * 1.45);
@@ -675,6 +677,7 @@ export default function WalletHero3D({ accentColor = "#ff5226" }) {
       cancelAnimationFrame(rafId);
       cancelAnimationFrame(resizeRafId);
       window.clearTimeout(timerId);
+      timer.dispose();
       resizeObserver.disconnect();
       stage.removeEventListener("pointermove", onPointerMove);
       stage.removeEventListener("pointerleave", onPointerLeave);

@@ -259,7 +259,7 @@ export default function LandingHero3D({ viewMode = "overview" }) {
     );
     renderer.setSize(width, height, false);
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.style.position = "absolute";
     renderer.domElement.style.inset = "0";
     renderer.domElement.style.width = "100%";
@@ -771,7 +771,8 @@ export default function LandingHero3D({ viewMode = "overview" }) {
     let lastW = width;
     let lastH = height;
     let introProgress = 0;
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
 
     // ResizeObserver for crisp viewport sizing (deferred to rAF to avoid loop notifications)
     const resizeObserver = new ResizeObserver((entries) => {
@@ -829,8 +830,9 @@ export default function LandingHero3D({ viewMode = "overview" }) {
     function tick() {
       if (disposed) return;
 
-      const delta = Math.min(clock.getDelta(), 0.05);
-      const elapsed = clock.elapsedTime;
+      timer.update();
+      const delta = Math.min(timer.getDelta(), 0.05);
+      const elapsed = timer.getElapsed();
       const mode = viewModeRef.current;
       const preset = CAMERA_PRESETS[mode] || CAMERA_PRESETS.overview;
       const isExploded = mode === "exploded";
@@ -1036,6 +1038,7 @@ export default function LandingHero3D({ viewMode = "overview" }) {
       cancelAnimationFrame(rafId);
       cancelAnimationFrame(resizeRafId);
       window.clearTimeout(timerId);
+      timer.dispose();
       resizeObserver.disconnect();
       stage.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);
