@@ -1,93 +1,176 @@
-LifeLedger
 
 # LifeLedger
 
-🚀 **Live Website:** (https://lifeledger-1-361h.onrender.com/)
-A personal finance management platform designed to track transactions, manage budgets, monitor financial goals, and analyze financial health.
+🚀 **Live Website:** https://lifeledger-1-361h.onrender.com/
+
+**LifeLedger** is a full-stack personal finance management platform designed to help users track transactions, manage budgets, monitor financial goals, and understand their financial health through an interactive dashboard.
 
 Take control of your finances. Understand your spending. Make smarter financial decisions.
 
-LifeLedger is a personal finance management platform designed to help users track financial activities, manage budgets, monitor goals and understand their spending patterns through an interactive financial dashboard.
+---
+
+## 🌟 Overview
+
+LifeLedger brings essential personal finance management tools together in one platform, featuring a modern interface inspired by futuristic command-center design.
+
+The platform combines financial tracking, interactive analytics, AI-powered assistance, and multilingual accessibility to create a more intuitive personal finance experience.
 
 ---
 
-Overview
+## ✨ Features
 
-LifeLedger brings essential personal finance management tools together in one platform, with a modern interface inspired by futuristic command-center design.
+- **Financial Dashboard** — Monitor income, expenses, budgets, savings, and overall financial activity.
+- **Transaction Management** — Record, organize, and track income and expenses.
+- **Voice Smart Fill** — Convert voice input into structured transaction details.
+- **Budget Management** — Set spending limits and monitor budget utilization.
+- **Financial Goals** — Create savings goals, track contributions, and monitor progress.
+- **Financial Analytics** — Explore spending patterns and financial performance through interactive visualizations.
+- **Predictive Spending Intelligence** — Explore projected expenses and potential budget risks.
+- **AI Finance Coach** — Get AI-powered financial insights and assistance.
+- **Multilingual Support** — Use the application in English, Telugu, and Hindi.
+- **Authentication & Data Isolation** — Secure user accounts and individual financial data management.
+- **Responsive Interface** — Navigate financial tools through a modern, interactive interface.
 
-Features
+---
 
-- Financial Dashboard — Monitor your financial overview.
-- Transaction Management — Track income and expenses.
-- Budget Management — Set spending limits and monitor budgets.
-- Financial Goals — Create and monitor savings goals.
-- Financial Analytics — Understand spending patterns and financial performance.
-- Predictive Spending Intelligence — Explore projected expenses and budget risks.
-- Authentication — Secure user accounts and financial data ownership.
+## 🛠️ Technology Stack
 
-Technology Stack
+### Frontend
 
-Frontend
-
-- React
+- React 19
 - JavaScript
-- CSS
+- Vite
 - React Router
+- Tailwind CSS
 - Recharts
+- Three.js
 - Lucide React
 
-## 📁 Project Structure
+### Backend
 
-LifeLedger follows a modular project organization, separating frontend and backend development.
+- Node.js
+- Express 5
+- JavaScript
+- REST APIs
+- JWT Authentication
+
+### Database
+
+- MongoDB Atlas
+- Mongoose
+
+### AI & Intelligent Features
+
+- Google Gemini API
+- Voice transcription and text processing
+- Multilingual transaction parsing
+- AI-powered financial assistance
+
+### Tools & Deployment
+
+- Git
+- GitHub
+- Visual Studio Code
+- Bun
+- Render
+
+---
+
+## 🏗️ Project Architecture
+
+LifeLedger follows a modular full-stack architecture, separating frontend and backend responsibilities.
 
 ```text
 LifeLedger/
 │
-├── backend/          # Backend application
+├── frontend/
+│   └── src/
+│       ├── components/     # Reusable UI components
+│       ├── context/        # Application state and contexts
+│       ├── pages/          # Application pages
+│       ├── services/       # Frontend service logic
+│       └── ...
 │
-├── frontend/         # Frontend application
+├── backend/
+│   ├── models/             # MongoDB data models
+│   ├── routes/             # API routes
+│   ├── middleware/         # Backend middleware
+│   └── ...
 │
-├── .gitignore        # Git ignored files
-│
-└── README.md         # Project documentation
+├── .gitignore
+├── package.json
+└── README.md
 ```
 
-### Architecture
+### Architecture Overview
 
-| Directory | Responsibility |
-|---|---|
-| `frontend/` | User interface and client-side functionality |
-| `backend/` | Server-side application and backend logic |
-| `.gitignore` | Excludes unnecessary files from Git |
-
-Project Goals
-
-- Build a practical financial management application.
-- Develop full-stack software engineering skills.
-- Create an intuitive financial dashboard.
-- Explore financial analytics and predictive insights.
-- Implement secure user-specific financial data management.
-
-Project Status
-
-LifeLedger is actively under development.
-
-The platform is being built incrementally, with a focus on:
-
-- Financial dashboard and transaction management
-- Budget planning and monitoring
-- Financial analytics and insights
-- Predictive spending intelligence
-- User experience and application architecture
-
-Features, functionality and documentation will evolve as development progresses.
-
-Author
-
-GitHub: "jtanikon-design" (https://github.com/jtanikon-design)
-
-LinkedIn: "Connect with me" (https://www.linkedin.com/in/jyothsna-tanikonda-76739b324/)
+| Layer | Technology | Responsibility |
+|---|---|---|
+| Frontend | React + Vite | User interface and client-side functionality |
+| Styling | Tailwind CSS + CSS | Interface design and responsive layouts |
+| Backend | Node.js + Express | Server-side logic and REST APIs |
+| Database | MongoDB Atlas | Persistent financial and user data |
+| ODM | Mongoose | Database models and data operations |
+| Authentication | JWT | User authentication and protected access |
+| AI Integration | Google Gemini | AI-powered financial assistance |
+| Deployment | Render | Application hosting |
 
 ---
 
-LifeLedger — Smart Finance. Better Life.
+## 🌐 Multilingual Experience
+
+LifeLedger supports three languages to make personal finance management more accessible.
+
+- 🇬🇧 English
+- 🇮🇳 Telugu
+- 🇮🇳 Hindi
+
+Language preferences are maintained for individual user accounts, with localized interface content and language-aware voice transaction processing.
+
+---
+
+## 🎯 Project Goals
+
+- Build a practical full-stack financial management application.
+- Develop real-world frontend and backend development skills.
+- Create an intuitive and interactive financial dashboard.
+- Explore financial analytics and predictive insights.
+- Integrate AI-powered assistance into everyday financial workflows.
+- Implement secure, user-specific financial data management.
+- Improve accessibility through multilingual support.
+
+---
+
+## 🚧 Project Status
+
+**LifeLedger is actively developed and deployed.**
+
+The project continues to evolve through improvements in:
+
+- Financial dashboard and transaction management.
+- Budget planning and financial goal tracking.
+- AI-powered financial assistance.
+- Voice-based transaction entry.
+- Multilingual functionality.
+- Application architecture and user experience.
+
+---
+
+## 👩‍💻 Author
+
+**Jyothsna Tanikonda**
+
+- GitHub: https://github.com/jtanikon-design
+- LinkedIn: https://www.linkedin.com/in/jyothsna-tanikonda-76739b324/
+
+---
+
+<div align="center">
+
+### LifeLedger
+
+**Smart Finance. Better Life.**
+
+*Built with curiosity, creativity, and continuous learning.* 🚀
+
+</div>
